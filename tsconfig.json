@@ -1,0 +1,3 @@
+{
+  "extends": "@Juryrigg/config/tsconfig.base.json"
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@Juryrigg/api",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "check-types": "tsc -b"
+  },
+  "dependencies": {
+    "@Juryrigg/auth": "workspace:*",
+    "@Juryrigg/db": "workspace:*",
+    "@orpc/client": "catalog:",
+    "@orpc/openapi": "catalog:",
+    "@orpc/server": "catalog:",
+    "@orpc/zod": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@Juryrigg/config": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

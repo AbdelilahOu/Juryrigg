@@ -1,0 +1,24 @@
+{
+  "name": "@Juryrigg/auth",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "check-types": "tsc -b"
+  },
+  "dependencies": {
+    "@Juryrigg/db": "workspace:*",
+    "@better-auth/core": "1.7.30",
+    "@better-auth/drizzle-adapter": "1.7.30",
+    "better-auth": "catalog:",
+    "drizzle-orm": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@Juryrigg/config": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

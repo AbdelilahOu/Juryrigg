@@ -1,0 +1,60 @@
+{
+  "name": "Juryrigg",
+  "private": true,
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*"
+    ],
+    "catalog": {
+      "zod": "^4.6.7",
+      "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+      "typescript": "^6.0.3",
+      "@types/node": "^26.6.12",
+      "varlock": "1.26.0",
+      "@cloudflare/workers-types": "^5.20261214.1",
+      "@orpc/server": "^1.17.3",
+      "@orpc/openapi": "^1.17.3",
+      "@orpc/zod": "^1.17.3",
+      "better-auth": "1.7.30",
+      "@orpc/client": "^1.17.3",
+      "drizzle-orm": "1.0.0-rc.6"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vp run -r dev",
+    "build": "vp run -r build",
+    "check-types": "vp run -r check-types",
+    "check": "vp check && vp run -r check-types",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "staged": "vp staged",
+    "hooks:setup": "vp config",
+    "dev:web": "vp run --filter web dev:bare",
+    "dev:server": "vp run --filter hono dev:bare",
+    "db:generate": "vp run --filter @Juryrigg/db db:generate",
+    "deploy": "vp run --filter @Juryrigg/infra deploy",
+    "destroy": "vp run --filter @Juryrigg/infra destroy",
+    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@Juryrigg/config": "workspace:*",
+    "@cloudflare/workers-types": "catalog:",
+    "@types/node": "catalog:",
+    "rolldown": "1.5.0",
+    "typescript": "catalog:",
+    "varlock": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "1.10.0"
+  },
+  "overrides": {
+    "solid-js": "^2.0.5",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
+  },
+  "packageManager": "bun@1.5.0"
+}

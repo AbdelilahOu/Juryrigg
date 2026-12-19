@@ -1,0 +1,4 @@
+{
+  "extends": "@Juryrigg/config/tsconfig.base.json",
+  "include": ["alchemy.run.ts"]
+}
