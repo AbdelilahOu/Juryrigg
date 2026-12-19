@@ -5,7 +5,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | Phase | Theme                                                | Status      |
 | ----- | ---------------------------------------------------- | ----------- |
 | 0     | Repository and architecture setup                    | Complete    |
-| 1     | Foundation & Cloudflare bindings spike               | Not started |
+| 1     | Foundation & Cloudflare bindings spike               | In progress |
 | 2     | Event ingestion, normalization & deduplication       | Not started |
 | 3     | Durable Workflow, Artifacts inspection & Workers AI  | Not started |
 | 4     | Human-in-the-loop approval (Discord/Slack/Telegram)  | Not started |
@@ -19,15 +19,16 @@ Initial Better-T-Stack scaffold and documentation foundation (`AGENTS.md`, `CLAU
 `docs/project/`). Baseline findings in [ARCHITECTURE](ARCHITECTURE.md) and
 [DECISIONS](DECISIONS.md).
 
-## Phase 1 — Foundation & Cloudflare bindings spike
+## Phase 1 — Foundation & Cloudflare bindings spike (#1)
 
-Planned foundation work (create GitHub issues before starting):
+Tracking issue: #1
 
-- Spike: Alchemy support and local simulation for Cloudflare Workflows, Artifacts, Workers AI,
+- #2 — Spike: Alchemy support and local simulation for Cloudflare Workflows, Artifacts, Workers AI,
   and KV; evaluate `isomorphic-git` vs Sandbox SDK for patch/commit/push
-- Test harness: unit, oRPC, D1 integration (Miniflare), and UI component tests
-- Auth hardening: session guard, CSRF/origin checks, same-origin proxy review
-- CI workflow: lint, format, type check, tests, and build on PRs
+- #3 — Test harness: unit, oRPC, D1 integration (Miniflare), ownership helpers, and UI component tests
+- #4 — Auth & proxy hardening: same-origin web Worker proxy, SSR session guard, CSRF/origin checks,
+  and evlog redaction
+- #5 — CI workflow: `env:generate`, lint, format, type check, tests, and build on PRs
 
 ## Phase 2 — Event ingestion, normalization & deduplication
 
