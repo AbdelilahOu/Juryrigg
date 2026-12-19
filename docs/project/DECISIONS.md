@@ -58,3 +58,70 @@ Short records. Newest last. Format: context → decision → consequence.
   approval before pushing a single squashed commit to a non-default branch/PR.
 - **Consequence:** Higher signal-to-noise ratio in alerts, zero autonomous pushes to `main`,
   and every code change remains human-reviewed and reversible.
+
+## ADR-007 — Alchemy 2 Cloudflare binding support and local simulation strategy (Phase 1)
+
+- **Context:** Phase 2–5 features depend on Cloudflare KV, Workflows, Workers AI, and
+  Artifacts. We inspected `@alchemy.run/cloudflare@2.0.0-beta.88` and
+  `@alchemy.run/cloudflare-runtime@2.0.0-beta.88` and type-checked `Cloudflare.InferEnv`
+  against `@cloudflare/workers-types@5.20261217.1` to confirm binding support and `alchemy dev`
+  simulation behavior before writing feature code.
+- **Decision:** Keep all Cloudflare resources in `packages/infra/alchemy.run.ts` (no
+  `wrangler.*`) and roll out bindings according to their verified local-dev behavior:
+  - **KV (`Cloudflare.KV.Namespace("dedup")` → `ServerEnv["DEDUP_KV"]: KVNamespace`):**
+    Fully simulated locally via `KvNamespace.local` (disk-backed DO/SQLite). Wired into
+    `packages/infra/alchemy.run.ts` immediately.
+  - **Workflows (`Cloudflare.Workflow<Params>("IncidentWorkflow", { className: "IncidentWorkflow" })` → `Workflow<Params>`):**
+    Fully simulated locally via `Workflows.local` (disk-backed `workflows/` storage,
+    supporting `create`, `get`, `status`, `sendEvent`, `pause`/`resume`/`terminate`, and
+    `step.waitForEvent()`). Defer wiring into `server.env` until Phase 3 exports the
+    `WorkflowEntrypoint` subclass from `apps/server/src/index.ts`, since `workerd` and deploy
+    validate that `className` is exported.
+  - **Workers AI (`Cloudflare.Workers.AI()` → `Ai`; optional `Cloudflare.AI.Gateway`):**
+    **Remote-proxy only** in `alchemy dev` (`Ai.remote()` via Cloudflare preview session; no
+    offline simulator). Defer wiring into `server.env` until Phase 3/4 and wrap behind an
+    injectable service interface with an in-memory fake for tests and offline local dev.
+  - **Artifacts (`Cloudflare.Artifacts.Namespace("repos", { namespace: "juryrigg-repos" })` → `Artifacts`):**
+    Implicit binding marker (no deploy-time provisioning). **Remote-proxy only** in Alchemy
+    `2.0.0-beta.88` (`Artifacts.remote()`; unlike Wrangler/Miniflare, `@alchemy.run/cloudflare-runtime`
+    has no `Artifacts.local()` yet). Defer wiring into `server.env` until Phase 3/4 and wrap
+    behind an injectable `ArtifactsClient` port with an in-memory fake so tests and offline dev
+    never require Cloudflare auth or consume the 100 MB / 1,000 weighted ops/day free-tier
+    quota.
+- **Consequence:** All four bindings have verified `Cloudflare.InferEnv` types without
+  breaking offline `alchemy dev` or introducing `wrangler.*` config. Revisit
+  `Artifacts.local()` if a future Alchemy upgrade adds local simulation.
+
+## ADR-008 — `isomorphic-git` in-Worker as default Git runtime; defer Sandbox SDK (Phase 1)
+
+- **Context:** After explicit human approval, Juryrigg must shallow-fork or fetch the target
+  branch from Cloudflare Artifacts, apply an AI-generated unified diff, create a single
+  squashed commit, and push over Git Smart HTTP — while staying within Workers isolate limits
+  (128 MB RAM; 30s default Workflow step CPU, configurable up to 5 min on Paid) and Artifacts
+  free-tier caps (100 MB account-wide, 32 MB/repo, 1,000 weighted ops/day).
+- **Decision:** Use **`isomorphic-git` in-Worker** (paired with a minimal in-memory `fs`
+  adapter, Web `fetch` HTTP client, and a pure-TS unified diff applier) behind a
+  `GitPatchRuntime` interface for Phases 4–5. Defer **Cloudflare Sandbox SDK**
+  (`@cloudflare/sandbox` on Cloudflare Containers) as an optional future `GitPatchRuntime`
+  implementation when pre-push test/build execution (`bun test`, `tsc`, etc.) or > 32 MB
+  repositories are required.
+- **Tradeoffs & limit analysis:**
+  - **`isomorphic-git` (chosen default):** Works on Workers Free and Paid; zero container cold
+    start, zero Docker/Dockerfile build pipeline, zero Container/DO billing; aligns with
+    Cloudflare's official Artifacts Worker pattern. Naturally bounded by Artifacts' 32 MB/repo
+    free-tier ceiling: enforcing `shallow: true, depth: 1, singleBranch: true` and rejecting
+    unpacked trees above a 25 MB safety guard keeps memory comfortably under the 128 MB
+    isolate limit and packfile CPU well under Workflows' 30s step CPU budget. Limitation:
+    cannot run shell commands or target-repo test suites.
+  - **Cloudflare Sandbox SDK (deferred):** Provides a real Linux microVM (`lite` 256 MiB RAM /
+    2 GB disk and up), native `git` CLI, and arbitrary test execution, and is supported by
+    Alchemy 2 (`Cloudflare.Container`). However, it requires the **Workers Paid plan**
+    ($5/mo minimum) plus active Container + Durable Object + egress billing, adds container
+    cold-start latency, and requires local Docker for dev/builds — unnecessary overhead for
+    diff-apply + commit + push.
+  - **Implementation guardrails:** Strip the `?expires=<unix>` suffix from Artifacts write
+    tokens when authenticating over Git Smart HTTP Basic auth (`https://x:<secret>@...`);
+    always delete the ephemeral Artifacts repo in a `finally` block (including on error
+    paths).
+- **Consequence:** Free-tier-compatible, sub-second, zero-container patching for MVP, with a
+  clean interface boundary to add Sandbox SDK verification later without rewriting Workflows.
