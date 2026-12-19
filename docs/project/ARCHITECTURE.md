@@ -1,0 +1,95 @@
+# Architecture
+
+Modular monolith on Cloudflare Workers, scaffolded with Better-T-Stack. Every piece of the
+observability, diagnosis, approval, and patching pipeline runs on Cloudflare's edge. See
+[DECISIONS](DECISIONS.md) for why.
+
+## Core architecture & stack
+
+| Layer             | Service / Technology                         | Role in the system                                                                                    |
+| ----------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Ingestion         | Workers Logs / Logpush & GitHub Webhooks     | Captures unhandled exceptions, 5xx spikes, and opened/updated/failing PR & workflow events.           |
+| Orchestration     | Cloudflare Workflows                         | Durable, multi-step state machine; pauses via `step.waitForEvent()` while waiting for human approval. |
+| State & Dedup     | D1 (SQLite) / KV                             | Tracks active incidents, deduplicates noisy log spikes, maps Worker/Pages services to GitHub repos.   |
+| Code Workspace    | Cloudflare Artifacts                         | Programmable, ephemeral Git repos for cheap file reads (`repo.readFile()`) and shallow patch forks.   |
+| Intelligence      | Workers AI                                   | Two-pass coding model: verifies real code bugs vs transient blips, then generates unified diffs.      |
+| Git Runtime       | `isomorphic-git` (in-Worker) or Sandbox SDK  | Applies AI-generated diffs, creates a squashed commit, and pushes over Git Smart HTTP.                |
+| Human-in-the-Loop | Discord / Slack / Telegram Webhooks          | Sends diagnosis + proposed diff with Approve / Reject actions before anything touches GitHub.         |
+| Dashboard & API   | Solid 2 SSR (`apps/web`) + Hono/oRPC (`apps/server`) | Manages connected repos, service-to-repo mappings, incident history, and approval/policy settings. |
+
+## Repository layout
+
+| Path              | Role                                                                                                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`        | Solid 2 SSR app, its own Worker (dev `:3001`). Filesystem routes in `src/routes`, oRPC client in `src/utils/orpc.ts`, auth client in `src/lib/auth-client.ts`.  |
+| `apps/server`     | Hono Worker (dev `:3000`). Entry `src/index.ts`, oRPC `/rpc`, OpenAPI `/api-reference`, Better Auth `/api/auth/*`, webhook ingestion, Workflows entrypoint, evlog. |
+| `packages/api`    | oRPC routers and `publicProcedure` / `protectedProcedure`. Context = `{ session, db }`. Domain modules go here.                                                  |
+| `packages/auth`   | Better Auth configuration (`src/index.ts`, `src/client.ts`) backed by Drizzle ORM.                                                                               |
+| `packages/db`     | Drizzle schema (`src/schema`), relations (`src/relations.ts`), migrations (`src/migrations`), drizzle-kit config.                                                |
+| `packages/infra`  | Alchemy stack (`alchemy.run.ts`): D1, Workers, and (as phases land) Workflows, Artifacts, Workers AI, KV. No wrangler.                                           |
+| `packages/config` | Shared `tsconfig.base.json`.                                                                                                                                     |
+
+## End-to-end execution flow
+
+```text
+Workers Logs / Logpush ─┐
+GitHub Webhooks ────────┴─► Ingest Worker (verify signature, normalize, dedup in D1/KV, 200 OK)
+                              └─► Cloudflare Workflow (per unique incident)
+                                    ├─ 1. Inspect files via Artifacts binding (repo.readFile, 0.01 ops)
+                                    ├─ 2. Workers AI Pass 1 (Verify bug) → Pass 2 (Generate unified diff)
+                                    ├─ 3. Notify Discord / Slack / Telegram with Approve / Reject
+                                    ├─ 4. step.waitForEvent() — paused with zero Worker CPU
+                                    └─ 5. On Approve:
+                                          ├─ Mint 1 short-lived Artifacts write token (0.2 ops)
+                                          ├─ Shallow fork → apply patch (isomorphic-git / Sandbox SDK)
+                                          ├─ Push 1 squashed commit → open/update GitHub PR
+                                          └─ Delete ephemeral Artifacts repo immediately
+```
+
+Dashboard & management flow:
+
+```text
+Browser ──► web Worker (apps/web, dev :3001)
+             └─ Solid 2 SSR + Solid Query + oRPC client
+                 └─► server Worker (apps/server, dev :3000)
+                      ├─ /api/auth/* → Better Auth
+                      └─ /rpc/*      → oRPC router → domain service → Drizzle → D1 (`DB`)
+```
+
+## Where code goes
+
+- **Domain logic:** one folder per module in `packages/api/src/modules/<module>/`:
+  - `<module>.schemas.ts`: Zod input/output schemas (`.strict()`).
+  - `<module>.service.ts`: Drizzle queries and domain rules, scoped to the authenticated user/org.
+  - `<module>.router.ts`: thin `publicProcedure` / `protectedProcedure` handlers; mounted in
+    `packages/api/src/routers/index.ts`.
+  - `<module>.test.ts`: oRPC, service, and ownership tests.
+  Shared non-API logic (e.g. stack-trace parser, diff/patch engine, Git runtime adapters) may
+  become a new `packages/*`. Never put business logic in Hono route handlers or UI components.
+- **Database tables:** `packages/db/src/schema/<module>.ts`, exported from `schema/index.ts`;
+  relations defined in `packages/db/src/relations.ts`.
+- **Cloudflare resources:** D1, KV, Workflows, Artifacts, Workers AI, Sandbox, crons, etc. are
+  declared in `packages/infra/alchemy.run.ts` only.
+- **UI:** shared components in `apps/web/src/components`, filesystem routes in
+  `apps/web/src/routes`. Feature screens with their own state live in
+  `apps/web/src/features/<feature>/`; route files stay thin and render the feature page.
+
+## Versions (Phase 0 audit)
+
+solid-js / @solidjs/web 2.0.5 · @solidjs/router 2.0.1 · @solidjs/vite-plugin 3.0.1 (SSR,
+filesystem-routing 0.5.0) · hono 5.0.3 · @orpc/\* 1.17.3 · better-auth 1.7.30 ·
+drizzle-orm / drizzle-kit 1.0.0-rc.6 (relations v2) · @tanstack/solid-query 6.0.0-rc.6 ·
+alchemy 2.0.0-beta.88 · evlog 2.40.1 · tailwindcss 4.3.5 · vite-plus 1.10.0 · varlock 1.26.0 ·
+bun 1.5.0.
+
+## Known risks and gaps
+
+- Pre-release dependencies: Drizzle ORM (`rc`), Solid Query (`rc`), Alchemy (`beta`). Pin exact
+  versions and upgrade deliberately.
+- Verify Alchemy support for Cloudflare Workflows, Artifacts, Workers AI, and KV in a Phase 1
+  infra spike before feature phases depend on them.
+- Decide between `isomorphic-git` (in-Worker) and Cloudflare Sandbox SDK for patch application
+  and optional test verification under Workers CPU/memory limits.
+- Scaffold defaults to cross-origin auth cookies (`CORS_ORIGIN`); review auth cookie/proxy
+  hardening before production.
+- No test harness or CI workflows configured yet (planned for Phase 1).
