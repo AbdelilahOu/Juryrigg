@@ -58,21 +58,36 @@ Browser ──► web Worker (apps/web, dev :3001)
 
 ## Where code goes
 
-- **Domain logic:** one folder per module in `packages/api/src/modules/<module>/`:
+Never dump files flat in `src/` — follow these package-specific folder layouts:
+
+- **Server Worker (`apps/server/src/`):**
+  - `index.ts`: thin Worker entrypoint (exports HTTP handler + future WorkflowEntrypoint /
+    scheduled handlers).
+  - `http/app.ts`: Hono app composition (oRPC `/rpc`, OpenAPI `/api-reference`, Better Auth
+    `/api/auth/*`, and mounted HTTP routes).
+  - `http/middleware/`: Hono middleware (`csrf.ts`, `logging.ts`, auth-identify, etc.).
+  - `http/routes/`: non-oRPC HTTP endpoints (e.g. `webhooks/` for Cloudflare & GitHub webhooks,
+    future approval callbacks).
+  - `jobs/`: Cloudflare Workflows, cron handlers, and queue consumers.
+  - `adapters/`: Cloudflare binding & external provider glue (D1/KV/Artifacts/Workers AI/GitHub).
+- **Domain logic (`packages/api/src/`):** one folder per module in
+  `packages/api/src/modules/<module>/`:
   - `<module>.schemas.ts`: Zod input/output schemas (`.strict()`).
   - `<module>.service.ts`: Drizzle queries and domain rules, scoped to the authenticated user/org.
   - `<module>.router.ts`: thin `publicProcedure` / `protectedProcedure` handlers; mounted in
     `packages/api/src/routers/index.ts`.
+  - `<module>.ports.ts` (optional): injectable interfaces for Cloudflare bindings / external APIs.
   - `<module>.test.ts`: oRPC, service, and ownership tests.
-    Shared non-API logic (e.g. stack-trace parser, diff/patch engine, Git runtime adapters) may
-    become a new `packages/*`. Never put business logic in Hono route handlers or UI components.
+    Never put business logic in Hono route handlers or UI components.
 - **Database tables:** `packages/db/src/schema/<module>.ts`, exported from `schema/index.ts`;
   relations defined in `packages/db/src/relations.ts`.
 - **Cloudflare resources:** D1, KV, Workflows, Artifacts, Workers AI, Sandbox, crons, etc. are
   declared in `packages/infra/alchemy.run.ts` only.
-- **UI:** shared components in `apps/web/src/components`, filesystem routes in
-  `apps/web/src/routes`. Feature screens with their own state live in
-  `apps/web/src/features/<feature>/`; route files stay thin and render the feature page.
+- **UI (`apps/web/src/`):**
+  - `components/ui/` & `components/app-shell/`: reusable UI primitives and shell components.
+  - `features/<feature>/`: feature screens with their own state, hooks, and component tests.
+  - `routes/(public)/` & `routes/(app)/`: thin filesystem route wrappers rendering feature pages.
+  - `lib/` & `utils/`: shared client/server helpers (`server-proxy`, `session-guard`, oRPC client).
 
 ## Cloudflare bindings & local simulation (Phase 1 spike)
 

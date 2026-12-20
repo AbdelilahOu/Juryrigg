@@ -25,6 +25,16 @@ explicit human approval (Discord/Slack/Telegram) before pushing any patch. See
 ## Stack rules
 
 - **Runtime:** Cloudflare Workers. Two Workers: `apps/web` (Solid SSR) and `apps/server` (Hono).
+- **Clean folder structure (never dump files flat in `src/`):**
+  - `apps/server/src/`: thin `index.ts` entry, `http/` (`app.ts`, `middleware/`, `routes/` for
+    non-oRPC HTTP endpoints like webhooks/callbacks/downloads), `jobs/` (cron, queues,
+    workflows), and `adapters/` (Cloudflare binding & external provider glue).
+  - `packages/api/src/`: `routers/index.ts` mounting modular folders under `modules/<module>/`
+    (`<module>.schemas.ts`, `<module>.service.ts`, `<module>.router.ts`, optional
+    `<module>.ports.ts`, `<module>.test.ts`).
+  - `apps/web/src/`: `components/ui/`, `components/app-shell/`, `features/<feature>/`
+    (state/screens/tests), `routes/(public)/` & `routes/(app)/` (thin route wrappers), `lib/`,
+    `utils/`.
 - **Cloudflare pipeline:** Cloudflare Workflows (durable orchestration + `step.waitForEvent()`),
   D1/KV (incidents, dedup, service-to-repo mappings), Cloudflare Artifacts (ephemeral Git
   workspace), Workers AI (two-pass verify + patch), `isomorphic-git` or Sandbox SDK (apply +
