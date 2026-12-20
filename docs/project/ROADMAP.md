@@ -11,7 +11,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | 4     | Human-in-the-loop approval (Cloudflare Email)       | Complete    |
 | 5     | Patch application, GitHub PR push & repo teardown   | Complete    |
 | 6     | Dashboard UI, service-to-repo mapping & policies    | Complete    |
-| 7     | Production readiness, security & free-tier budgets  | Not started |
+| 7     | Production readiness, security & free-tier budgets  | In progress |
 
 ## Phase 0 — complete
 
@@ -91,8 +91,11 @@ Tracking issue: #48
 - #51 (PR #54) — Filterable incident feed, Workflow status timeline, diagnosis & unified diff
   viewer, and thin `/dashboard*` filesystem routes wired to oRPC (`apps/web`)
 
-## Phase 7 — Production readiness, security & free-tier budgets
+## Phase 7 — Production readiness, security & free-tier budgets (#55)
 
-- Security audit (webhook verification, least-privilege token scopes, zero secret logging)
-- Free-tier quota monitoring (Artifacts ops/storage, Workers AI neuron budget, D1 limits)
-- E2E tests and launch checklist
+Tracking issue: #55
+
+- #56 — Free-tier quota monitoring (weighted Artifacts ops, Workers AI/Clef counts, headroom
+  warnings) & owner-scoped `quotas.summary` oRPC endpoint (`packages/api/src/modules/quotas/`)
+- #57 — End-to-end pipeline integration test suite (`apps/server/src/http/e2e.pipeline.test.ts`)
+  & security/production launch checklist (`docs/project/LAUNCH_CHECKLIST.md`)
