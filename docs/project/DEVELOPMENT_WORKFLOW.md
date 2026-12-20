@@ -60,3 +60,9 @@ Run one package with `vp test` in its folder, or `vp test watch` while developin
 
 Sessions running in parallel must not touch the same files. Shared docs
 (`ACTIVE_WORK.md`, `DECISIONS.md`) are edited in small, append-style hunks to keep merges easy.
+
+When launching a sub-session in a fresh git worktree via Rex (`rex new` / `rex run`), always
+inspect the new pane with `rex capture -b <block-id>` right after launch: CLI agents (including
+`agy`) often pause on an initial **"Do you trust this folder?"** prompt in new worktrees. Never
+assume the sub-session is running until `rex capture` confirms it moved past the startup prompt;
+if it is waiting on folder trust, notify the user with the Rex session/block ID.
