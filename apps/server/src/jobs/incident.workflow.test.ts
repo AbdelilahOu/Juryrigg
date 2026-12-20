@@ -1,0 +1,438 @@
+import { createInMemoryArtifactsReader } from "@Juryrigg/api/modules/artifacts/index";
+import { createFakeWorkersAi } from "@Juryrigg/api/modules/diagnosis/index";
+import {
+  getIncidentById,
+  listIncidentDiagnoses,
+} from "@Juryrigg/api/modules/incidents/incidents.service";
+import { ingestCloudflareWebhook } from "@Juryrigg/api/modules/ingestion/index";
+import { createServiceMapping } from "@Juryrigg/api/modules/service-mappings/service-mappings.service";
+import {
+  createInMemoryDedupKv,
+  createInMemoryTestDb,
+  type InMemoryTestDb,
+} from "@Juryrigg/api/testing";
+import type { WorkflowStepEvent, WorkflowTimeoutDuration } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { z } from "zod";
+
+vi.mock("cloudflare:workers", () => ({
+  WorkflowEntrypoint: class WorkflowEntrypoint {},
+}));
+
+import { createWorkersAiAdapter, WorkersAiAdapterError } from "../adapters/ai";
+import {
+  ArtifactsAdapterError,
+  createArtifactsReaderAdapter,
+  type ArtifactsReadOnlyBinding,
+} from "../adapters/artifacts";
+import { initServerLogger } from "../http/middleware/logging";
+import {
+  HUMAN_APPROVAL_EVENT_TYPE,
+  HUMAN_APPROVAL_STEP_NAME,
+  HUMAN_APPROVAL_TIMEOUT,
+  IncidentWorkflowError,
+  runIncidentWorkflowSteps,
+  type HumanApprovalEventPayload,
+  type IncidentWorkflowStep,
+} from "./incident.workflow";
+
+interface RecordedWaitCall {
+  name: string;
+  options: {
+    type: string;
+    timeout?: WorkflowTimeoutDuration | number;
+  };
+}
+
+function createFakeWorkflowStep(options?: {
+  onWaitForEvent?: (call: RecordedWaitCall) => Promise<HumanApprovalEventPayload>;
+}) {
+  const executedSteps: string[] = [];
+  const waitCalls: RecordedWaitCall[] = [];
+
+  const step: IncidentWorkflowStep = {
+    async do<T extends Rpc.Serializable<T>>(name: string, callback: () => Promise<T>): Promise<T> {
+      executedSteps.push(name);
+      return callback();
+    },
+    async waitForEvent<T extends Rpc.Serializable<T>>(
+      name: string,
+      waitOptions: {
+        type: string;
+        timeout?: WorkflowTimeoutDuration | number;
+      },
+    ): Promise<WorkflowStepEvent<T>> {
+      const call: RecordedWaitCall = { name, options: waitOptions };
+      waitCalls.push(call);
+      if (!options?.onWaitForEvent) {
+        throw new Error(`Unexpected waitForEvent("${name}") call`);
+      }
+      const payload = await options.onWaitForEvent(call);
+      return {
+        payload: payload as unknown as T,
+        timestamp: new Date("2026-06-01T12:05:00Z"),
+        type: waitOptions.type,
+      };
+    },
+  };
+
+  return { step, executedSteps, waitCalls };
+}
+
+const VALID_UNIFIED_DIFF = [
+  "--- a/src/checkout.ts",
+  "+++ b/src/checkout.ts",
+  "@@ -1,3 +1,3 @@",
+  " export function calculateTotal(order?: { total: number }) {",
+  "-  return order.total;",
+  "+  return order?.total ?? 0;",
+  " }",
+].join("\n");
+
+describe("IncidentWorkflow", () => {
+  let testDb: InMemoryTestDb;
+
+  beforeEach(async () => {
+    initServerLogger();
+    testDb = await createInMemoryTestDb();
+  });
+
+  afterEach(() => {
+    testDb.close();
+  });
+
+  async function seedIncident() {
+    const mapping = await createServiceMapping(testDb.db, "test-user-owner", {
+      serviceName: "checkout-worker",
+      githubOwner: "acme",
+      githubRepo: "checkout",
+      defaultBranch: "main",
+      enabled: true,
+    });
+
+    const kv = createInMemoryDedupKv();
+    const ingested = await ingestCloudflareWebhook(
+      {
+        scriptName: "checkout-worker",
+        outcome: "exception",
+        eventTimestampMs: 1_760_000_000_000,
+        exceptions: [
+          {
+            name: "TypeError",
+            message: "Cannot read properties of undefined (reading 'total')",
+            stack:
+              "TypeError: Cannot read properties of undefined (reading 'total')\n    at calculateTotal (src/checkout.ts:2:16)",
+            timestampMs: 1_760_000_000_000,
+          },
+        ],
+        logs: [],
+      },
+      { db: testDb.db, kv },
+    );
+
+    if (!ingested.incidentId) {
+      throw new Error("Expected ingested incidentId");
+    }
+
+    return {
+      userId: mapping.userId,
+      incidentId: ingested.incidentId,
+    };
+  }
+
+  it("dismisses transient non-code bugs without pausing on waitForEvent", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) { return order?.total ?? 0; }",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: false,
+        confidence: "high",
+        reasoning: "Upstream gateway timeout; no defect in checkout source.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeStep = createFakeWorkflowStep();
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      workflowInstanceId: "wf-transient-1",
+    });
+
+    expect(result).toEqual({
+      incidentId,
+      diagnosisId: expect.any(String),
+      isCodeBug: false,
+      status: "dismissed",
+      filesReadCount: 1,
+      estimatedOps: 0.01,
+    });
+
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-dismissed",
+    ]);
+    expect(fakeStep.waitCalls).toHaveLength(0);
+    expect(fakeAi.calls).toHaveLength(1);
+    expect(artifacts.calls).toHaveLength(1);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("dismissed");
+    expect(updatedIncident.workflowInstanceId).toBe("wf-transient-1");
+
+    const diagnoses = await listIncidentDiagnoses(testDb.db, incidentId);
+    expect(diagnoses).toHaveLength(1);
+    expect(diagnoses[0]?.isCodeBug).toBe(false);
+    expect(diagnoses[0]?.summary).toBeNull();
+    expect(diagnoses[0]?.unifiedDiff).toBeNull();
+    expect(diagnoses[0]?.filesReadCount).toBe(1);
+  });
+
+  it("persists diagnosis, pauses on waitForEvent while awaiting_approval, and marks approved", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+
+    let statusAtPause: string | undefined;
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        const pausedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+        statusAtPause = pausedIncident.status;
+        return {
+          decision: "approved",
+          decidedBy: "test-user-owner",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      workflowInstanceId: "wf-approved-1",
+    });
+
+    expect(statusAtPause).toBe("awaiting_approval");
+    expect(result).toEqual({
+      incidentId,
+      diagnosisId: expect.any(String),
+      isCodeBug: true,
+      status: "approved",
+      filesReadCount: 1,
+      estimatedOps: 0.01,
+      decision: "approved",
+    });
+
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-awaiting-approval",
+      "record-approval-decision",
+    ]);
+    expect(fakeStep.waitCalls).toEqual([
+      {
+        name: HUMAN_APPROVAL_STEP_NAME,
+        options: {
+          type: HUMAN_APPROVAL_EVENT_TYPE,
+          timeout: HUMAN_APPROVAL_TIMEOUT,
+        },
+      },
+    ]);
+    expect(fakeAi.calls).toHaveLength(2);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("approved");
+    expect(updatedIncident.workflowInstanceId).toBe("wf-approved-1");
+
+    const diagnoses = await listIncidentDiagnoses(testDb.db, incidentId);
+    expect(diagnoses).toHaveLength(1);
+    expect(diagnoses[0]?.isCodeBug).toBe(true);
+    expect(diagnoses[0]?.summary).toBe("Guard against undefined order in calculateTotal.");
+    expect(diagnoses[0]?.unifiedDiff).toBe(VALID_UNIFIED_DIFF);
+    expect(JSON.parse(diagnoses[0]?.affectedFilesJson ?? "[]")).toEqual(["src/checkout.ts"]);
+    expect(diagnoses[0]?.filesReadCount).toBe(1);
+  });
+
+  it("marks incident rejected when human approval event rejects the patch", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "medium",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "rejected",
+          decidedBy: "test-user-owner",
+          reason: "Handled in separate release",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      workflowInstanceId: "wf-rejected-1",
+    });
+
+    expect(result.status).toBe("rejected");
+    expect(result.decision).toBe("rejected");
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("rejected");
+  });
+
+  it("throws IncidentWorkflowError when incident does not exist", async () => {
+    const artifacts = createInMemoryArtifactsReader();
+    const fakeAi = createFakeWorkersAi([]);
+    const fakeStep = createFakeWorkflowStep();
+
+    await expect(
+      runIncidentWorkflowSteps({ incidentId: "non-existent-incident" }, fakeStep.step, {
+        db: testDb.db,
+        artifacts,
+        ai: fakeAi.port,
+        workflowInstanceId: "wf-missing-1",
+      }),
+    ).rejects.toThrowError(IncidentWorkflowError);
+  });
+});
+
+describe("Cloudflare binding adapters", () => {
+  it("falls back safely or throws clearly when ARTIFACTS binding is unconfigured", async () => {
+    const repo = { owner: "acme", repo: "checkout", ref: "main" };
+
+    const safeAdapter = createArtifactsReaderAdapter(undefined);
+    expect(await safeAdapter.readFile(repo, "src/checkout.ts")).toBeNull();
+
+    const strictAdapter = createArtifactsReaderAdapter(undefined, { onUnconfigured: "throw" });
+    await expect(strictAdapter.readFile(repo, "src/checkout.ts")).rejects.toThrowError(
+      ArtifactsAdapterError,
+    );
+  });
+
+  it("reads files via repo.readFile(), disposes handle, and maps NOT_FOUND to null", async () => {
+    let disposed = false;
+    const binding: ArtifactsReadOnlyBinding = {
+      async get(name) {
+        if (name === "missing--repo") {
+          const err = new Error("Not found") as Error & { code: string };
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        return {
+          async readFile({ ref, path }) {
+            if (ref === "main" && path === "src/checkout.ts") {
+              return new Blob(["export const ok = true;"]);
+            }
+            return null;
+          },
+          [Symbol.dispose]() {
+            disposed = true;
+          },
+        };
+      },
+    };
+
+    const adapter = createArtifactsReaderAdapter(binding);
+    const content = await adapter.readFile(
+      { owner: "acme", repo: "checkout", ref: "main" },
+      "src/checkout.ts",
+    );
+    expect(content).toBe("export const ok = true;");
+    expect(disposed).toBe(true);
+
+    const missingRepo = await adapter.readFile(
+      { owner: "missing", repo: "repo", ref: "main" },
+      "src/checkout.ts",
+    );
+    expect(missingRepo).toBeNull();
+  });
+
+  it("throws WorkersAiAdapterError when AI binding is unconfigured and parses chat outputs when configured", async () => {
+    const schema = z.strictObject({ ok: z.boolean() });
+    const unconfigured = createWorkersAiAdapter(undefined);
+
+    await expect(
+      unconfigured.runStructuredPrompt({
+        model: "@cf/qwen/qwen2.5-coder-32b-instruct",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        schema,
+      }),
+    ).rejects.toThrowError(WorkersAiAdapterError);
+
+    const responseStyleAi = createWorkersAiAdapter({
+      async run() {
+        return { response: '{"ok": true}' };
+      },
+    });
+    expect(
+      await responseStyleAi.runStructuredPrompt({
+        model: "@cf/qwen/qwen2.5-coder-32b-instruct",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        schema,
+      }),
+    ).toEqual({ ok: true });
+
+    const choicesStyleAi = createWorkersAiAdapter({
+      async run() {
+        return { choices: [{ message: { content: '{"ok": false}' } }] };
+      },
+    });
+    expect(
+      await choicesStyleAi.runStructuredPrompt({
+        model: "@cf/qwen/qwen2.5-coder-32b-instruct",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        schema,
+      }),
+    ).toEqual({ ok: false });
+  });
+});

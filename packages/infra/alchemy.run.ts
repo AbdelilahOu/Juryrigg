@@ -5,11 +5,19 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import "varlock/auto-load";
 
+export interface IncidentWorkflowParams {
+  incidentId: string;
+}
+
 export const db = Cloudflare.D1.Database("database", {
   migrations: "../../packages/db/src/migrations",
 });
 
 export const dedupKv = Cloudflare.KV.Namespace("dedup");
+
+export const incidentWorkflow = Cloudflare.Workflow<IncidentWorkflowParams>("IncidentWorkflow", {
+  className: "IncidentWorkflow",
+});
 
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
@@ -19,6 +27,7 @@ export const server = Cloudflare.Worker("server", {
   env: {
     DB: db,
     DEDUP_KV: dedupKv,
+    INCIDENT_WORKFLOW: incidentWorkflow,
     CORS_ORIGIN: Config.String("CORS_ORIGIN"),
     BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
     BETTER_AUTH_URL: Cloudflare.Worker.URL,

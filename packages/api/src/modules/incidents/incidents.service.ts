@@ -1,5 +1,11 @@
 import type { Database } from "@Juryrigg/db";
-import { incidents, type Incident } from "@Juryrigg/db/schema/incidents";
+import {
+  incidentDiagnoses,
+  type DiagnosisConfidence,
+  type IncidentDiagnosis,
+} from "@Juryrigg/db/schema/incident-diagnoses";
+import { incidents, type Incident, type IncidentStatus } from "@Juryrigg/db/schema/incidents";
+import { serviceMappings, type ServiceMapping } from "@Juryrigg/db/schema/service-mappings";
 import { ORPCError } from "@orpc/server";
 import { and, desc, eq } from "drizzle-orm";
 
@@ -77,4 +83,127 @@ export async function dismissIncident(
   }
 
   return updated;
+}
+
+export interface StartedIncidentDiagnosis {
+  incident: Incident;
+  serviceMapping: ServiceMapping | null;
+}
+
+export async function startIncidentDiagnosis(
+  db: Database,
+  incidentId: string,
+  workflowInstanceId: string,
+  now: Date = new Date(),
+): Promise<StartedIncidentDiagnosis | null> {
+  const [existing] = await db.select().from(incidents).where(eq(incidents.id, incidentId)).limit(1);
+
+  if (!existing) {
+    return null;
+  }
+
+  const [updated] = await db
+    .update(incidents)
+    .set({
+      status: "diagnosing",
+      workflowInstanceId,
+      updatedAt: now,
+    })
+    .where(eq(incidents.id, incidentId))
+    .returning();
+
+  let serviceMapping: ServiceMapping | null = null;
+  if (existing.serviceMappingId) {
+    const [mapping] = await db
+      .select()
+      .from(serviceMappings)
+      .where(eq(serviceMappings.id, existing.serviceMappingId))
+      .limit(1);
+    serviceMapping = mapping ?? null;
+  }
+
+  return {
+    incident: updated ?? {
+      ...existing,
+      status: "diagnosing",
+      workflowInstanceId,
+      updatedAt: now,
+    },
+    serviceMapping,
+  };
+}
+
+export interface PersistIncidentDiagnosisInput {
+  id?: string;
+  incidentId: string;
+  isCodeBug: boolean;
+  confidence: DiagnosisConfidence;
+  reasoning: string;
+  summary: string | null;
+  unifiedDiff: string | null;
+  affectedFiles: readonly string[];
+  filesReadCount: number;
+  model: string;
+  now?: Date;
+}
+
+export async function persistIncidentDiagnosis(
+  db: Database,
+  input: PersistIncidentDiagnosisInput,
+): Promise<IncidentDiagnosis> {
+  const timestamp = input.now ?? new Date();
+  const id = input.id ?? crypto.randomUUID();
+
+  const [created] = await db
+    .insert(incidentDiagnoses)
+    .values({
+      id,
+      incidentId: input.incidentId,
+      isCodeBug: input.isCodeBug,
+      confidence: input.confidence,
+      reasoning: input.reasoning,
+      summary: input.summary,
+      unifiedDiff: input.unifiedDiff,
+      affectedFilesJson: JSON.stringify(input.affectedFiles),
+      filesReadCount: input.filesReadCount,
+      model: input.model,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    .returning();
+
+  if (!created) {
+    throw new Error("Failed to persist incident diagnosis");
+  }
+
+  return created;
+}
+
+export async function listIncidentDiagnoses(
+  db: Database,
+  incidentId: string,
+): Promise<IncidentDiagnosis[]> {
+  return db
+    .select()
+    .from(incidentDiagnoses)
+    .where(eq(incidentDiagnoses.incidentId, incidentId))
+    .orderBy(desc(incidentDiagnoses.createdAt));
+}
+
+export async function updateIncidentStatus(
+  db: Database,
+  incidentId: string,
+  status: IncidentStatus,
+  now: Date = new Date(),
+): Promise<Incident | null> {
+  const [updated] = await db
+    .update(incidents)
+    .set({
+      status,
+      updatedAt: now,
+    })
+    .where(eq(incidents.id, incidentId))
+    .returning();
+
+  return updated ?? null;
 }
