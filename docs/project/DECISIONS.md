@@ -125,3 +125,26 @@ Short records. Newest last. Format: context → decision → consequence.
     paths).
 - **Consequence:** Free-tier-compatible, sub-second, zero-container patching for MVP, with a
   clean interface boundary to add Sandbox SDK verification later without rewriting Workflows.
+
+## ADR-009 — Cloudflare Clef 2 (`@cf/cloudflare/clef-2`) as Pass 0 triage gate in `IncidentWorkflow` (Phase 3)
+
+- **Context:** Incoming runtime errors and CI failures include transient upstream blips,
+  non-actionable noise, and setup/configuration issues (missing env vars, invalid secrets,
+  broken bindings) in addition to genuine code bugs. Calling Artifacts (`repo.readFile()`)
+  and generative Workers AI coding models on every error wastes Artifacts quota, AI neurons,
+  and latency, and risks generating bogus diffs for setup/config issues.
+- **Decision:** Run **Cloudflare Clef 2 (`@cf/cloudflare/clef-2`)** on Workers AI behind an
+  injectable `ClefTriagePort` (with an in-memory fake for offline dev and tests per ADR-007)
+  as a fast **Pass 0 triage gate** inside `IncidentWorkflow`, _before_ Artifacts file reads
+  and generative Pass 1/Pass 2 diagnosis.
+  - Typed questions schema (`env.AI.run("@cf/cloudflare/clef-2", { model: "clef-2", state, questions })`):
+    - `error_category` (`choice`): `code_bug` | `setup_or_config` | `transient_external` | `not_actionable`
+    - `is_patchable_in_code` (`noul`): calibrated probability `[0, 1]` that a minimal source-code patch can safely fix the issue
+    - `severity` (`score`): ordered rubric `["Low", "Medium", "High", "Critical"]`
+  - Deterministic routing:
+    - `transient_external` or `not_actionable` → dismiss immediately (0 Artifacts reads, 0 generative LLM calls).
+    - `setup_or_config` → persist triage reasoning and dismiss from code-patching (do not generate a bogus code diff).
+    - `code_bug` with `is_patchable_in_code` meeting the configured threshold (default `>= 0.5`) → proceed to Artifacts `repo.readFile()` inspection and generative Pass 1/Pass 2 diagnosis.
+- **Consequence:** Zero output-token billing on triage, calibrated probability-driven
+  branching without fragile text parsing, fewer wasted Artifacts/AI operations, and clean
+  separation between code bugs and setup/configuration issues.

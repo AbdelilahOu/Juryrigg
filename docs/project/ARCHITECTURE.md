@@ -35,6 +35,7 @@ observability, diagnosis, approval, and patching pipeline runs on Cloudflare's e
 Workers Logs / Logpush ─┐
 GitHub Webhooks ────────┴─► Ingest Worker (verify signature, normalize, dedup in D1/KV, 200 OK)
                               └─► Cloudflare Workflow (per unique incident)
+                                    ├─ 0. Clef 2 triage gate (@cf/cloudflare/clef-2: code_bug vs setup_or_config vs transient_external vs not_actionable)
                                     ├─ 1. Inspect files via Artifacts binding (repo.readFile, 0.01 ops)
                                     ├─ 2. Workers AI Pass 1 (Verify bug) → Pass 2 (Generate unified diff)
                                     ├─ 3. Notify Discord / Slack / Telegram with Approve / Reject
