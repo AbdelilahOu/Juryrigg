@@ -1,35 +1,40 @@
-import { useNavigate } from "@solidjs/router";
+import type { RouteSectionProps } from "@solidjs/router";
+import type { JSX } from "@solidjs/web";
 import { useQuery } from "@tanstack/solid-query";
-import { createEffect, Show } from "solid-js";
+import { Show } from "solid-js";
 
-import { useSession } from "~/lib/auth-client";
+import { DashboardShell } from "~/components/app-shell";
+import { IncidentFeed } from "~/features/incidents";
 import { orpc } from "~/utils/orpc";
 
-export default function Dashboard() {
-  const navigate = useNavigate();
-  const session = useSession();
-
-  createEffect(
-    () => !session().isPending && !session().data,
-    (shouldRedirect) => {
-      if (shouldRedirect) {
-        navigate("/login", { replace: true });
-      }
-    },
-  );
+export default function DashboardRoute(props: RouteSectionProps): JSX.Element {
+  const isIndex = () => props.location.pathname.replace(/\/+$/, "") === "/dashboard";
 
   return (
-    <Show when={!session().isPending && session().data} fallback={<p>Loading...</p>}>
-      <div>
-        <h1>Dashboard</h1>
-        <p>Welcome {session().data?.user.name}</p>
-        <PrivateData />
-      </div>
+    <Show when={isIndex()} fallback={props.children}>
+      <DashboardIncidentsView />
     </Show>
   );
 }
 
-function PrivateData() {
-  const privateData = useQuery(() => orpc.privateData.queryOptions());
-  return <p>API: {privateData.data?.message}</p>;
+function DashboardIncidentsView(): JSX.Element {
+  const incidentsQuery = useQuery(() => orpc.incidents.list.queryOptions());
+
+  return (
+    <DashboardShell
+      currentPath="/dashboard"
+      title="Incidents"
+      subtitle="Live Cloudflare Logpush and GitHub webhook incidents tracked by Juryrigg."
+    >
+      <IncidentFeed
+        incidents={incidentsQuery.isPending || incidentsQuery.isError ? [] : incidentsQuery.data}
+        isLoading={incidentsQuery.isPending}
+        error={
+          incidentsQuery.isError
+            ? (incidentsQuery.error?.message ?? "Failed to load incidents.")
+            : null
+        }
+      />
+    </DashboardShell>
+  );
 }
