@@ -7,7 +7,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | 0     | Repository and architecture setup                   | Complete    |
 | 1     | Foundation & Cloudflare bindings spike              | Complete    |
 | 2     | Event ingestion, normalization & deduplication      | Complete    |
-| 3     | Durable Workflow, Artifacts inspection & Workers AI | In progress |
+| 3     | Durable Workflow, Artifacts inspection & Workers AI | Complete    |
 | 4     | Human-in-the-loop approval (Discord/Slack/Telegram) | Not started |
 | 5     | Patch application, GitHub PR push & repo teardown   | Not started |
 | 6     | Dashboard UI, service-to-repo mapping & policies    | Not started |
@@ -43,17 +43,19 @@ Tracking issue: #12
 - #16 (PR #20) — `/webhooks/cloudflare` & `/webhooks/github` ingestion endpoints, D1/KV dedup
   persistence, and owner-scoped `serviceMappings` / `incidents` oRPC routers
 
-## Phase 3 — Durable Workflow, Artifacts inspection & Workers AI (#23)
+## Phase 3 — complete (#23)
 
 Tracking issue: #23
 
-- #24 — D1 `incident_diagnoses` schema & migration (`packages/db`)
-- #25 — Cloudflare Artifacts read-only code reader (`repo.readFile()`, 0.01 ops/read) driven by
-  stack traces and PR changed-file lists (`packages/api/src/modules/artifacts/`)
-- #26 — Workers AI two-pass pipeline: Pass 1 (verify real code bug vs transient blip) and
-  Pass 2 (minimal unified diff + plain-English explanation) (`packages/api/src/modules/diagnosis/`)
-- #27 — Cloudflare `IncidentWorkflow` (`WorkflowEntrypoint`), `INCIDENT_WORKFLOW` Alchemy binding,
-  durable `step.waitForEvent()` pause, and webhook trigger (`apps/server`, `packages/infra`)
+- #24 (PR #28) — D1 `incident_diagnoses` schema & migration (`packages/db`)
+- #25 (PR #30) — Cloudflare Artifacts read-only code reader (`repo.readFile()`, 0.01 ops/read)
+  driven by stack traces and PR changed-file lists (`packages/api/src/modules/artifacts/`)
+- #26 (PR #29) — Workers AI two-pass pipeline: Pass 1 (verify real code bug vs transient blip)
+  and Pass 2 (minimal unified diff + plain-English explanation) (`packages/api/src/modules/diagnosis/`)
+- #27 (PR #31) — Cloudflare `IncidentWorkflow` (`WorkflowEntrypoint`), `INCIDENT_WORKFLOW`
+  Alchemy binding, durable `step.waitForEvent()` pause, and webhook trigger (`apps/server`, `packages/infra`)
+- #32 (PR #33) — Cloudflare Clef 2 (`@cf/cloudflare/clef-2`) Pass 0 triage gate in
+  `IncidentWorkflow` (ADR-009)
 
 ## Phase 4 — Human-in-the-loop approval
 
