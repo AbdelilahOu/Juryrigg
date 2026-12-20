@@ -53,8 +53,24 @@ export default defineConfig(({ command, mode }) => {
       alias: cloudflareWorkersAlias,
     },
     test: {
-      environment: "happy-dom",
-      include: ["src/**/*.test.{ts,tsx}"],
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: "node",
+            environment: "node",
+            include: ["src/**/*.test.ts"],
+          },
+        },
+        {
+          extends: true,
+          test: {
+            name: "dom",
+            environment: "happy-dom",
+            include: ["src/**/*.test.tsx"],
+          },
+        },
+      ],
     },
   };
 });
