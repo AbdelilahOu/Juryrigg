@@ -9,7 +9,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | 2     | Event ingestion, normalization & deduplication      | Complete    |
 | 3     | Durable Workflow, Artifacts inspection & Workers AI | Complete    |
 | 4     | Human-in-the-loop approval (Cloudflare Email)       | Complete    |
-| 5     | Patch application, GitHub PR push & repo teardown   | Not started |
+| 5     | Patch application, GitHub PR push & repo teardown   | In progress |
 | 6     | Dashboard UI, service-to-repo mapping & policies    | Not started |
 | 7     | Production readiness, security & free-tier budgets  | Not started |
 
@@ -68,13 +68,16 @@ Tracking issue: #34 (ADR-010; Discord/Slack/Telegram deferred as optional future
 - #37 (PR #40) — Anti-prefetch `GET`/`POST /approvals/:token` callback routes delivering
   `human-approval` events to paused `IncidentWorkflow` instances & workflow email dispatch step
 
-## Phase 5 — Patch application, GitHub PR push & repo teardown
+## Phase 5 — Patch application, GitHub PR push & repo teardown (#41)
 
-- Single short-lived Artifacts write token minting (0.2 ops) and zero-history shallow fork
-- Diff application, single squashed commit, and Git Smart HTTP push via `isomorphic-git` or
-  Sandbox SDK
-- GitHub App PR creation (new branch) or push to existing PR branch (never to `main`)
-- Guaranteed immediate teardown of the ephemeral Artifacts repo (including on failure paths)
+Tracking issue: #41 (ADR-005, ADR-006, ADR-008)
+
+- #42 — Pure-TS unified diff applier, non-default branch guard, single write-token orchestration,
+  and guaranteed `finally` ephemeral Artifacts repo teardown (`packages/api/src/modules/patching/`)
+- #43 — `isomorphic-git` in-Worker runtime, GitHub PR REST adapter, Artifacts workspace adapter,
+  and redacted `GITHUB_TOKEN` binding (`apps/server/src/adapters/`, `packages/infra`)
+- #44 — Post-approval patch execution, PR URL/commit persistence in D1 `incidents`, and `"patched"`
+  transition in `IncidentWorkflow`
 
 ## Phase 6 — Dashboard UI, service-to-repo mapping & policies
 
