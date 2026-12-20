@@ -40,6 +40,7 @@ export const server = Cloudflare.Worker("server", {
     GITHUB_WEBHOOK_SECRET: Config.Redacted("GITHUB_WEBHOOK_SECRET").pipe(
       Config.withDefault(Redacted.make("")),
     ),
+    GITHUB_TOKEN: Config.Redacted("GITHUB_TOKEN").pipe(Config.withDefault(Redacted.make(""))),
     CF_LOGPUSH_SECRET: Config.Redacted("CF_LOGPUSH_SECRET").pipe(
       Config.withDefault(Redacted.make("")),
     ),

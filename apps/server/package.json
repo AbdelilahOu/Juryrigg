@@ -19,6 +19,7 @@
     "better-auth": "catalog:",
     "evlog": "^2.40.1",
     "hono": "^5.0.3",
+    "isomorphic-git": "^1.45.14",
     "varlock": "catalog:",
     "zod": "catalog:"
   },
