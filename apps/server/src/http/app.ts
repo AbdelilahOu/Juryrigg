@@ -57,6 +57,7 @@ app.route(
     getDedupKv: () => ENV.DEDUP_KV,
     getCloudflareSecret: () => ENV.CF_LOGPUSH_SECRET,
     getGitHubSecret: () => ENV.GITHUB_WEBHOOK_SECRET,
+    getIncidentWorkflow: () => ENV.INCIDENT_WORKFLOW,
   }),
 );
 

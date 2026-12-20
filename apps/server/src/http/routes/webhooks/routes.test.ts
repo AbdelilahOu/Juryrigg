@@ -26,12 +26,14 @@ const TEST_GH_SECRET = "test-github-webhook-secret-value";
 describe("webhook ingestion routes", () => {
   let testDb: InMemoryTestDb;
   let kv: InMemoryDedupKv;
+  let triggeredWorkflows: Array<{ id: string; params: { incidentId: string } }>;
   let app: Hono<EvlogVariables>;
 
   beforeEach(async () => {
     initServerLogger();
     testDb = await createInMemoryTestDb();
     kv = createInMemoryDedupKv();
+    triggeredWorkflows = [];
 
     app = new Hono<EvlogVariables>();
     app.use(evlog());
@@ -48,6 +50,12 @@ describe("webhook ingestion routes", () => {
         getDedupKv: () => kv,
         getCloudflareSecret: () => TEST_CF_SECRET,
         getGitHubSecret: () => TEST_GH_SECRET,
+        getIncidentWorkflow: () => ({
+          async create(options) {
+            triggeredWorkflows.push(options);
+            return { id: options.id };
+          },
+        }),
       }),
     );
   });
@@ -136,6 +144,7 @@ describe("webhook ingestion routes", () => {
         deduplicated: false,
         incidentId: null,
       });
+      expect(triggeredWorkflows).toHaveLength(0);
     });
 
     it("returns 200 ignored when no enabled service_mapping matches", async () => {
@@ -158,6 +167,7 @@ describe("webhook ingestion routes", () => {
         deduplicated: false,
         incidentId: null,
       });
+      expect(triggeredWorkflows).toHaveLength(0);
     });
 
     it("creates a new incident and suppresses duplicate storm deliveries via KV and D1", async () => {
@@ -183,6 +193,12 @@ describe("webhook ingestion routes", () => {
       expect(firstJson.accepted).toBe(true);
       expect(firstJson.deduplicated).toBe(false);
       expect(firstJson.incidentId).toBeTruthy();
+      expect(triggeredWorkflows).toEqual([
+        {
+          id: firstJson.incidentId!,
+          params: { incidentId: firstJson.incidentId! },
+        },
+      ]);
 
       // Second delivery with different volatile request ID and later timestamp hits KV dedup.
       const secondPayload = {
@@ -250,6 +266,8 @@ describe("webhook ingestion routes", () => {
       expect(persisted.source).toBe("cloudflare_logpush");
       expect(persisted.occurrenceCount).toBe(3);
       expect(persisted.lastSeenAt.getTime()).toBe(1_760_000_120_000);
+      // Duplicate KV and D1 deliveries must NOT trigger additional workflows.
+      expect(triggeredWorkflows).toHaveLength(1);
     });
 
     it("returns 400 for malformed JSON or invalid schema when signature is valid", async () => {
@@ -345,6 +363,7 @@ describe("webhook ingestion routes", () => {
         deduplicated: false,
         incidentId: null,
       });
+      expect(triggeredWorkflows).toHaveLength(0);
     });
 
     it("persists a new GitHub incident matched by repo and deduplicates repeats", async () => {
@@ -372,6 +391,12 @@ describe("webhook ingestion routes", () => {
       expect(firstJson.accepted).toBe(true);
       expect(firstJson.deduplicated).toBe(false);
       expect(firstJson.incidentId).toBeTruthy();
+      expect(triggeredWorkflows).toEqual([
+        {
+          id: firstJson.incidentId!,
+          params: { incidentId: firstJson.incidentId! },
+        },
+      ]);
 
       const secondRes = await app.request("/webhooks/github", {
         method: "POST",
@@ -402,6 +427,13 @@ describe("webhook ingestion routes", () => {
       expect(persisted.githubRepo).toBe("checkout");
       expect(persisted.prNumber).toBe(42);
       expect(persisted.occurrenceCount).toBe(2);
+      // Workflow triggered only once on the initial non-deduplicated GitHub incident.
+      expect(triggeredWorkflows).toEqual([
+        {
+          id: firstJson.incidentId!,
+          params: { incidentId: firstJson.incidentId! },
+        },
+      ]);
     });
   });
 });
