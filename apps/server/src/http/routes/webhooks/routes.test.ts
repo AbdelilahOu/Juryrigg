@@ -10,8 +10,8 @@ import { evlog, type EvlogVariables } from "evlog/hono";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { createCsrfGuard } from "../csrf";
-import { initServerLogger } from "../logging";
+import { createCsrfGuard } from "../../middleware/csrf";
+import { initServerLogger } from "../../middleware/logging";
 import { createWebhookRoutes } from "./routes";
 import {
   CLOUDFLARE_HMAC_SIGNATURE_HEADER,
