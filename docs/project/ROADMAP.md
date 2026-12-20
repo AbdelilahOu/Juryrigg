@@ -8,7 +8,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | 1     | Foundation & Cloudflare bindings spike              | Complete    |
 | 2     | Event ingestion, normalization & deduplication      | Complete    |
 | 3     | Durable Workflow, Artifacts inspection & Workers AI | Complete    |
-| 4     | Human-in-the-loop approval (Cloudflare Email)       | In progress |
+| 4     | Human-in-the-loop approval (Cloudflare Email)       | Complete    |
 | 5     | Patch application, GitHub PR push & repo teardown   | Not started |
 | 6     | Dashboard UI, service-to-repo mapping & policies    | Not started |
 | 7     | Production readiness, security & free-tier budgets  | Not started |
@@ -57,16 +57,16 @@ Tracking issue: #23
 - #32 (PR #33) — Cloudflare Clef 2 (`@cf/cloudflare/clef-2`) Pass 0 triage gate in
   `IncidentWorkflow` (ADR-009)
 
-## Phase 4 — Human-in-the-loop approval via Cloudflare Email Service (#34)
+## Phase 4 — complete (#34)
 
 Tracking issue: #34 (ADR-010; Discord/Slack/Telegram deferred as optional future adapters)
 
-- #35 — Signed single-use HMAC-SHA256 approval tokens & HTML/plain-text email builder
+- #35 (PR #39) — Signed single-use HMAC-SHA256 approval tokens & HTML/plain-text email builder
   (`packages/api/src/modules/approvals/`)
-- #36 — Cloudflare `SendEmail` binding (`contact@ar7al.dev` → `abdelilah4dev@gmail.com`) in
-  Alchemy 2 & server email adapter (`packages/infra`, `apps/server/src/adapters/email.ts`)
-- #37 — Anti-prefetch `GET`/`POST /approvals/:token` callback routes delivering `human-approval`
-  events to paused `IncidentWorkflow` instances & workflow email dispatch step
+- #36 (PR #38) — Cloudflare `SendEmail` binding (`contact@ar7al.dev` → `abdelilah4dev@gmail.com`)
+  in Alchemy 2 & server email adapter (`packages/infra`, `apps/server/src/adapters/email.ts`)
+- #37 (PR #40) — Anti-prefetch `GET`/`POST /approvals/:token` callback routes delivering
+  `human-approval` events to paused `IncidentWorkflow` instances & workflow email dispatch step
 
 ## Phase 5 — Patch application, GitHub PR push & repo teardown
 
