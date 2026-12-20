@@ -1,3 +1,4 @@
+import { diagnosisConfidences } from "@Juryrigg/db/schema/incident-diagnoses";
 import { incidentSources, incidentStatuses } from "@Juryrigg/db/schema/incidents";
 import { z } from "zod";
 
@@ -15,6 +16,8 @@ export const listIncidentsInputSchema = z
   .optional();
 
 export const getIncidentByIdInputSchema = incidentIdSchema;
+
+export const getIncidentWithDiagnosesInputSchema = incidentIdSchema;
 
 export const dismissIncidentInputSchema = incidentIdSchema;
 
@@ -50,7 +53,30 @@ export const incidentOutputSchema = z.strictObject({
   updatedAt: z.date(),
 });
 
+export const incidentDiagnosisOutputSchema = z.strictObject({
+  id: z.string(),
+  incidentId: z.string(),
+  isCodeBug: z.boolean(),
+  confidence: z.enum(diagnosisConfidences),
+  reasoning: z.string(),
+  summary: z.string().nullable(),
+  unifiedDiff: z.string().nullable(),
+  affectedFiles: z.array(z.string()),
+  filesReadCount: z.number().int(),
+  model: z.string(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export const incidentWithDiagnosesOutputSchema = z.strictObject({
+  incident: incidentOutputSchema,
+  diagnoses: incidentDiagnosisOutputSchema.array(),
+});
+
 export type ListIncidentsInput = z.infer<typeof listIncidentsInputSchema>;
 export type GetIncidentByIdInput = z.infer<typeof getIncidentByIdInputSchema>;
+export type GetIncidentWithDiagnosesInput = z.infer<typeof getIncidentWithDiagnosesInputSchema>;
 export type DismissIncidentInput = z.infer<typeof dismissIncidentInputSchema>;
 export type RecordIncidentPatchResultInput = z.infer<typeof recordIncidentPatchResultInputSchema>;
+export type IncidentDiagnosisOutput = z.infer<typeof incidentDiagnosisOutputSchema>;
+export type IncidentWithDiagnosesOutput = z.infer<typeof incidentWithDiagnosesOutputSchema>;

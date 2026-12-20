@@ -2,10 +2,17 @@ import { protectedProcedure } from "../../index";
 import {
   dismissIncidentInputSchema,
   getIncidentByIdInputSchema,
+  getIncidentWithDiagnosesInputSchema,
   incidentOutputSchema,
+  incidentWithDiagnosesOutputSchema,
   listIncidentsInputSchema,
 } from "./incidents.schemas";
-import { dismissIncident, getIncidentById, listIncidents } from "./incidents.service";
+import {
+  dismissIncident,
+  getIncidentById,
+  getIncidentWithDiagnoses,
+  listIncidents,
+} from "./incidents.service";
 
 export const incidentsRouter = {
   list: protectedProcedure
@@ -20,6 +27,13 @@ export const incidentsRouter = {
     .output(incidentOutputSchema)
     .handler(({ context, input }) => {
       return getIncidentById(context.db, context.session.user.id, input);
+    }),
+
+  getWithDiagnoses: protectedProcedure
+    .input(getIncidentWithDiagnosesInputSchema)
+    .output(incidentWithDiagnosesOutputSchema)
+    .handler(({ context, input }) => {
+      return getIncidentWithDiagnoses(context.db, context.session.user.id, input);
     }),
 
   dismiss: protectedProcedure

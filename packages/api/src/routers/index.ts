@@ -2,6 +2,7 @@ import type { RouterClient } from "@orpc/server";
 
 import { protectedProcedure, publicProcedure } from "../index";
 import { incidentsRouter } from "../modules/incidents/incidents.router";
+import { policiesRouter } from "../modules/policies/policies.router";
 import { serviceMappingsRouter } from "../modules/service-mappings/service-mappings.router";
 
 export const appRouter = {
@@ -16,6 +17,7 @@ export const appRouter = {
   }),
   serviceMappings: serviceMappingsRouter,
   incidents: incidentsRouter,
+  policies: policiesRouter,
 };
 export type AppRouter = typeof appRouter;
 export type AppRouterClient = RouterClient<typeof appRouter>;
