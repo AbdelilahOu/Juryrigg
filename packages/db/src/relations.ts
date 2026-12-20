@@ -53,5 +53,15 @@ export const relations = defineRelations(schema, (r) => ({
       to: r.serviceMappings.id,
       optional: true,
     }),
+    incidentDiagnoses: r.many.incidentDiagnoses({
+      from: r.incidents.id,
+      to: r.incidentDiagnoses.incidentId,
+    }),
+  },
+  incidentDiagnoses: {
+    incident: r.one.incidents({
+      from: r.incidentDiagnoses.incidentId,
+      to: r.incidents.id,
+    }),
   },
 }));
