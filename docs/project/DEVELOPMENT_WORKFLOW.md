@@ -44,12 +44,12 @@
 
 ## Testing
 
-Every issue adds tests for what it changes (once the test harness is set up in Phase 1):
+Every issue adds tests for what it changes (once the test harness is set up in Phase 1).
+Testing focuses on **API/oRPC procedures, domain services (`packages/api`), and web UI (`apps/web`)**
+— do not add test suites for `packages/db` or `packages/infra`:
 
-- **Unit / service:** plain functions and domain logic tested directly.
-- **D1 integration:** in-memory D1 via Miniflare replaying generated SQL migrations from
-  `packages/db/src/migrations`. Generate the migration before writing the test.
-- **oRPC procedures:** in-process router client with real `{ session, db }` context covering
+- **Unit / service:** plain functions and domain logic tested directly in `packages/api`.
+- **oRPC procedures:** in-process router client with `{ session, db }` context covering
   anonymous (`null`), unauthorized, and authorized calls.
 - **Ownership:** verify that a second user cannot read or mutate another user's resources.
 - **UI:** `apps/web` component tests in happy-dom with `@solidjs/testing-library`.

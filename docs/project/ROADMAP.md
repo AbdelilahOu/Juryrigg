@@ -25,7 +25,7 @@ Tracking issue: #1
 
 - #2 — Spike: Alchemy support and local simulation for Cloudflare Workflows, Artifacts, Workers AI,
   and KV; evaluate `isomorphic-git` vs Sandbox SDK for patch/commit/push
-- #3 — Test harness: unit, oRPC, D1 integration (Miniflare), ownership helpers, and UI component tests
+- #3 — Test harness: API/oRPC, domain services, ownership helpers (`packages/api`), and Solid 2 UI component tests (`apps/web`); no DB or infra test suites
 - #4 — Auth & proxy hardening: same-origin web Worker proxy, SSR session guard, CSRF/origin checks,
   and evlog redaction
 - #5 — CI workflow: `env:generate`, lint, format, type check, tests, and build on PRs

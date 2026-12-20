@@ -61,13 +61,13 @@ explicit human approval (Discord/Slack/Telegram) before pushing any patch. See
 
 Once the test harness is configured (Phase 1):
 
-- Run `bun run test` (all packages) or `vp test` inside one package.
+- Focus tests on API/oRPC procedures & domain services (`packages/api`) and web UI (`apps/web`).
+  Do not add test suites for `packages/db` or `packages/infra`.
+- Run `bun run test` (all tested packages) or `vp test` inside one package.
 - Import test APIs from `vite-plus/test`, never from `vitest`.
 - Place test files next to the code as `*.test.ts(x)`.
 - Use obviously fake data in fixtures (`@example.test` emails, `test-user-*` ids, synthetic
   stack traces and webhook payloads).
-- Schema changes: run `bun run db:generate` first so D1 integration tests replay generated
-  migrations.
 
 ## Workflow
 
