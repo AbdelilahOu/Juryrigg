@@ -1,6 +1,5 @@
-import { createTestDb, type TestDatabase } from "@Juryrigg/db/testing";
 import { ORPCError } from "@orpc/server";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
 import { protectedProcedure } from "../index";
@@ -13,29 +12,19 @@ import {
 } from "../testing";
 
 describe("appRouter oRPC test harness", () => {
-  let testDb: TestDatabase | undefined;
-
-  afterEach(async () => {
-    await testDb?.dispose();
-    testDb = undefined;
-  });
-
   it("allows anonymous calls to public procedures", async () => {
-    testDb = await createTestDb();
-    const client = createTestClient({ db: testDb.db, session: null });
+    const client = createTestClient({ session: null });
 
     await expect(client.healthCheck()).resolves.toBe("OK");
   });
 
   it("rejects anonymous calls to protected procedures with UNAUTHORIZED", async () => {
-    testDb = await createTestDb();
-    const client = createTestClient({ db: testDb.db, session: null });
+    const client = createTestClient({ session: null });
 
     await expectUnauthorized(client.privateData());
   });
 
   it("allows authenticated calls to protected procedures", async () => {
-    testDb = await createTestDb();
     const session = createTestSession({
       user: {
         id: "test-user-1",
@@ -43,7 +32,7 @@ describe("appRouter oRPC test harness", () => {
         email: "alice@example.test",
       },
     });
-    const client = createTestClient({ db: testDb.db, session });
+    const client = createTestClient({ session });
 
     const result = await client.privateData();
 
@@ -53,8 +42,6 @@ describe("appRouter oRPC test harness", () => {
   });
 
   it("enforces owner-scoped access across two distinct users", async () => {
-    testDb = await createTestDb();
-
     const resources = new Map<string, { id: string; ownerId: string; title: string }>([
       ["res-1", { id: "res-1", ownerId: "test-user-owner", title: "Owner Incident" }],
     ]);
@@ -71,10 +58,9 @@ describe("appRouter oRPC test harness", () => {
         }),
     };
 
-    const { ownerClient, otherClient, anonymousClient } = createOwnershipTestClients(
-      testDb.db,
-      ownerScopedRouter,
-    );
+    const { ownerClient, otherClient, anonymousClient } = createOwnershipTestClients({
+      router: ownerScopedRouter,
+    });
 
     const owned = await assertOwnerScoped({
       anonymousAction: () => anonymousClient.getResource({ id: "res-1" }),

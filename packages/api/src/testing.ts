@@ -47,22 +47,36 @@ export function createTestSession(overrides: TestSessionOverrides = {}): Session
   };
 }
 
+/**
+ * Creates a default Database stub for in-process oRPC tests that do not hit D1 directly.
+ * Accessing any property on the stub throws a clear error prompting the test to inject a fake `db`.
+ */
+export function createTestDbStub(): Database {
+  return new Proxy({} as Database, {
+    get(_target, property) {
+      throw new Error(
+        `Unexpected database access ("${String(property)}") on default test db stub. Pass a mock/fake db to createTestClient({ db }).`,
+      );
+    },
+  });
+}
+
 export type CreateTestClientOptions<TRouter extends AnyRouter = AppRouter> = {
-  db: Database;
+  db?: Database;
   session?: Session | null;
   router?: TRouter;
 };
 
 /**
- * Creates an in-process oRPC router client with a real `{ session, db }` context.
+ * Creates an in-process oRPC router client with `{ session, db }` context.
  * Pass `session: null` (or omit it) to test anonymous calls, or a `Session` for authenticated calls.
  */
 export function createTestClient<TRouter extends AnyRouter = AppRouter>(
-  options: CreateTestClientOptions<TRouter>,
+  options: CreateTestClientOptions<TRouter> = {},
 ): RouterClient<TRouter> {
   const router = (options.router ?? appRouter) as TRouter;
   const context: Context = {
-    db: options.db,
+    db: options.db ?? createTestDbStub(),
     session: options.session ?? null,
   };
 
@@ -70,6 +84,11 @@ export function createTestClient<TRouter extends AnyRouter = AppRouter>(
     context: context as InferRouterInitialContext<TRouter>,
   });
 }
+
+export type CreateOwnershipTestClientsOptions<TRouter extends AnyRouter = AppRouter> = {
+  db?: Database;
+  router?: TRouter;
+};
 
 export type OwnershipTestClients<TRouter extends AnyRouter = AppRouter> = {
   ownerSession: Session;
@@ -80,9 +99,9 @@ export type OwnershipTestClients<TRouter extends AnyRouter = AppRouter> = {
 };
 
 export function createOwnershipTestClients<TRouter extends AnyRouter = AppRouter>(
-  db: Database,
-  router?: TRouter,
+  options: CreateOwnershipTestClientsOptions<TRouter> = {},
 ): OwnershipTestClients<TRouter> {
+  const db = options.db ?? createTestDbStub();
   const ownerSession = createTestSession({
     user: {
       id: "test-user-owner",
@@ -101,9 +120,9 @@ export function createOwnershipTestClients<TRouter extends AnyRouter = AppRouter
   return {
     ownerSession,
     otherSession,
-    ownerClient: createTestClient({ db, session: ownerSession, router }),
-    otherClient: createTestClient({ db, session: otherSession, router }),
-    anonymousClient: createTestClient({ db, session: null, router }),
+    ownerClient: createTestClient({ db, session: ownerSession, router: options.router }),
+    otherClient: createTestClient({ db, session: otherSession, router: options.router }),
+    anonymousClient: createTestClient({ db, session: null, router: options.router }),
   };
 }
 
