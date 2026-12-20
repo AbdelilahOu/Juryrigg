@@ -1,0 +1,46 @@
+import { incidentSources, incidentStatuses } from "@Juryrigg/db/schema/incidents";
+import { z } from "zod";
+
+export const incidentIdSchema = z.strictObject({
+  id: z.string().trim().min(1),
+});
+
+export const listIncidentsInputSchema = z
+  .strictObject({
+    status: z.enum(incidentStatuses).optional(),
+    source: z.enum(incidentSources).optional(),
+    serviceMappingId: z.string().trim().min(1).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .optional();
+
+export const getIncidentByIdInputSchema = incidentIdSchema;
+
+export const dismissIncidentInputSchema = incidentIdSchema;
+
+export const incidentOutputSchema = z.strictObject({
+  id: z.string(),
+  userId: z.string(),
+  serviceMappingId: z.string().nullable(),
+  source: z.enum(incidentSources),
+  fingerprint: z.string(),
+  status: z.enum(incidentStatuses),
+  title: z.string(),
+  errorMessage: z.string(),
+  stackTrace: z.string().nullable(),
+  serviceName: z.string().nullable(),
+  githubOwner: z.string().nullable(),
+  githubRepo: z.string().nullable(),
+  commitSha: z.string().nullable(),
+  prNumber: z.number().int().nullable(),
+  workflowInstanceId: z.string().nullable(),
+  occurrenceCount: z.number().int(),
+  firstSeenAt: z.date(),
+  lastSeenAt: z.date(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type ListIncidentsInput = z.infer<typeof listIncidentsInputSchema>;
+export type GetIncidentByIdInput = z.infer<typeof getIncidentByIdInputSchema>;
+export type DismissIncidentInput = z.infer<typeof dismissIncidentInputSchema>;
