@@ -18,6 +18,12 @@ export const getIncidentByIdInputSchema = incidentIdSchema;
 
 export const dismissIncidentInputSchema = incidentIdSchema;
 
+export const recordIncidentPatchResultInputSchema = z.strictObject({
+  patchBranch: z.string().trim().min(1),
+  patchCommitSha: z.string().trim().min(7).max(64),
+  patchPrUrl: z.string().trim().min(1),
+});
+
 export const incidentOutputSchema = z.strictObject({
   id: z.string(),
   userId: z.string(),
@@ -34,6 +40,9 @@ export const incidentOutputSchema = z.strictObject({
   commitSha: z.string().nullable(),
   prNumber: z.number().int().nullable(),
   workflowInstanceId: z.string().nullable(),
+  patchBranch: z.string().nullable(),
+  patchCommitSha: z.string().nullable(),
+  patchPrUrl: z.string().nullable(),
   occurrenceCount: z.number().int(),
   firstSeenAt: z.date(),
   lastSeenAt: z.date(),
@@ -44,3 +53,4 @@ export const incidentOutputSchema = z.strictObject({
 export type ListIncidentsInput = z.infer<typeof listIncidentsInputSchema>;
 export type GetIncidentByIdInput = z.infer<typeof getIncidentByIdInputSchema>;
 export type DismissIncidentInput = z.infer<typeof dismissIncidentInputSchema>;
+export type RecordIncidentPatchResultInput = z.infer<typeof recordIncidentPatchResultInputSchema>;

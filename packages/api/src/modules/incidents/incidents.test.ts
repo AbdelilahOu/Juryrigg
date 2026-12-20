@@ -8,6 +8,7 @@ import {
   expectUnauthorized,
   type InMemoryTestDb,
 } from "../../testing";
+import { recordIncidentPatchResult } from "./incidents.service";
 
 describe("incidents oRPC router", () => {
   let testDb: InMemoryTestDb;
@@ -125,5 +126,52 @@ describe("incidents oRPC router", () => {
     });
     expect(dismissed.id).toBe(owned.id);
     expect(dismissed.status).toBe("dismissed");
+  });
+
+  it("persists patch metadata and transitions status to patched via recordIncidentPatchResult", async () => {
+    const { ownerClient, ownerSession } = createOwnershipTestClients({
+      db: testDb.db,
+    });
+
+    const seeded = await seedIncident({
+      id: "inc-patch-1",
+      userId: ownerSession.user.id,
+    });
+
+    const before = await ownerClient.incidents.getById({ id: seeded.id });
+    expect(before.patchBranch).toBeNull();
+    expect(before.patchCommitSha).toBeNull();
+    expect(before.patchPrUrl).toBeNull();
+
+    const patchedAt = new Date("2026-06-01T12:10:00.000Z");
+    const updated = await recordIncidentPatchResult(
+      testDb.db,
+      seeded.id,
+      {
+        patchBranch: "juryrigg/fix-inc-patch-1",
+        patchCommitSha: "abcdef1234567890abcdef1234567890abcdef12",
+        patchPrUrl: "https://github.com/acme/checkout/pull/101",
+      },
+      patchedAt,
+    );
+
+    expect(updated).not.toBeNull();
+    expect(updated?.status).toBe("patched");
+    expect(updated?.patchBranch).toBe("juryrigg/fix-inc-patch-1");
+    expect(updated?.patchCommitSha).toBe("abcdef1234567890abcdef1234567890abcdef12");
+    expect(updated?.patchPrUrl).toBe("https://github.com/acme/checkout/pull/101");
+
+    const fetched = await ownerClient.incidents.getById({ id: seeded.id });
+    expect(fetched.status).toBe("patched");
+    expect(fetched.patchBranch).toBe("juryrigg/fix-inc-patch-1");
+    expect(fetched.patchCommitSha).toBe("abcdef1234567890abcdef1234567890abcdef12");
+    expect(fetched.patchPrUrl).toBe("https://github.com/acme/checkout/pull/101");
+
+    const missing = await recordIncidentPatchResult(testDb.db, "inc-does-not-exist", {
+      patchBranch: "juryrigg/fix-missing",
+      patchCommitSha: "1234567",
+      patchPrUrl: "https://github.com/acme/checkout/pull/102",
+    });
+    expect(missing).toBeNull();
   });
 });

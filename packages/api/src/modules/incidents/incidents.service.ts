@@ -9,10 +9,12 @@ import { serviceMappings, type ServiceMapping } from "@Juryrigg/db/schema/servic
 import { ORPCError } from "@orpc/server";
 import { and, desc, eq } from "drizzle-orm";
 
-import type {
-  DismissIncidentInput,
-  GetIncidentByIdInput,
-  ListIncidentsInput,
+import {
+  recordIncidentPatchResultInputSchema,
+  type DismissIncidentInput,
+  type GetIncidentByIdInput,
+  type ListIncidentsInput,
+  type RecordIncidentPatchResultInput,
 } from "./incidents.schemas";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -200,6 +202,29 @@ export async function updateIncidentStatus(
     .update(incidents)
     .set({
       status,
+      updatedAt: now,
+    })
+    .where(eq(incidents.id, incidentId))
+    .returning();
+
+  return updated ?? null;
+}
+
+export async function recordIncidentPatchResult(
+  db: Database,
+  incidentId: string,
+  input: RecordIncidentPatchResultInput,
+  now: Date = new Date(),
+): Promise<Incident | null> {
+  const parsed = recordIncidentPatchResultInputSchema.parse(input);
+
+  const [updated] = await db
+    .update(incidents)
+    .set({
+      patchBranch: parsed.patchBranch,
+      patchCommitSha: parsed.patchCommitSha,
+      patchPrUrl: parsed.patchPrUrl,
+      status: "patched",
       updatedAt: now,
     })
     .where(eq(incidents.id, incidentId))
