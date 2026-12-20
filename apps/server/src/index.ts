@@ -4,19 +4,18 @@ import { OpenAPIReferencePlugin } from "@orpc/openapi/plugins";
 import { onError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
-import { initLogger } from "evlog";
 import { createAuthMiddleware, type BetterAuthInstance } from "evlog/better-auth";
 import { evlog, type EvlogVariables } from "evlog/hono";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 
 import { createContext } from "./context";
+import { createCsrfGuard } from "./csrf";
 import { ENV } from "./env.server";
+import { initServerLogger, logOrpcError } from "./logging";
 import { createAuth } from "./services";
 
-initLogger({
-  env: { service: "Juryrigg-server" },
-});
+initServerLogger();
 
 const identifyUser = createAuthMiddleware((await createAuth()) as BetterAuthInstance, {
   exclude: ["/api/auth/**"],
@@ -35,9 +34,16 @@ app.use(
   "/*",
   cors({
     origin: ENV.CORS_ORIGIN,
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization"],
     credentials: true,
+  }),
+);
+
+app.use(
+  "/*",
+  createCsrfGuard({
+    trustedOrigins: [ENV.CORS_ORIGIN],
   }),
 );
 
@@ -51,7 +57,7 @@ export const apiHandler = new OpenAPIHandler(appRouter, {
   ],
   interceptors: [
     onError((error) => {
-      console.error(error);
+      logOrpcError(error, "openapi");
     }),
   ],
 });
@@ -59,7 +65,7 @@ export const apiHandler = new OpenAPIHandler(appRouter, {
 export const rpcHandler = new RPCHandler(appRouter, {
   interceptors: [
     onError((error) => {
-      console.error(error);
+      logOrpcError(error, "rpc");
     }),
   ],
 });

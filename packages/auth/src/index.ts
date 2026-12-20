@@ -14,6 +14,8 @@ export function createAuth(
   database: Database,
   desktopOrigins: readonly string[] = [],
 ) {
+  const isSecureOrigin = env.CORS_ORIGIN.startsWith("https://");
+
   return betterAuth({
     database: drizzleAdapter(database, {
       provider: "sqlite",
@@ -25,8 +27,8 @@ export function createAuth(
     baseURL: env.BETTER_AUTH_URL,
     advanced: {
       defaultCookieAttributes: {
-        sameSite: "none",
-        secure: true,
+        sameSite: "lax",
+        secure: isSecureOrigin,
         httpOnly: true,
       },
     },
