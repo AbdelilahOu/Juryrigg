@@ -13,12 +13,13 @@ import { createContext } from "./context";
 import { createCsrfGuard } from "./csrf";
 import { ENV } from "./env.server";
 import { initServerLogger, logOrpcError } from "./logging";
-import { createAuth } from "./services";
+import { createAuth, getDb } from "./services";
+import { createWebhookRoutes } from "./webhooks/routes";
 
 initServerLogger();
 
 const identifyUser = createAuthMiddleware((await createAuth()) as BetterAuthInstance, {
-  exclude: ["/api/auth/**"],
+  exclude: ["/api/auth/**", "/webhooks/**"],
   maskEmail: true,
 });
 
@@ -48,6 +49,16 @@ app.use(
 );
 
 app.on(["POST", "GET"], "/api/auth/*", async (c) => (await createAuth()).handler(c.req.raw));
+
+app.route(
+  "/webhooks",
+  createWebhookRoutes({
+    getDb,
+    getDedupKv: () => ENV.DEDUP_KV,
+    getCloudflareSecret: () => ENV.CF_LOGPUSH_SECRET,
+    getGitHubSecret: () => ENV.GITHUB_WEBHOOK_SECRET,
+  }),
+);
 
 export const apiHandler = new OpenAPIHandler(appRouter, {
   plugins: [
