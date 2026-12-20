@@ -14,12 +14,13 @@ import { ENV } from "../adapters/env.server";
 import { createAuth, getDb } from "../adapters/services";
 import { createCsrfGuard } from "./middleware/csrf";
 import { initServerLogger, logOrpcError } from "./middleware/logging";
+import { createApprovalRoutes } from "./routes/approvals/routes";
 import { createWebhookRoutes } from "./routes/webhooks/routes";
 
 initServerLogger();
 
 const identifyUser = createAuthMiddleware((await createAuth()) as BetterAuthInstance, {
-  exclude: ["/api/auth/**", "/webhooks/**"],
+  exclude: ["/api/auth/**", "/webhooks/**", "/approvals/**"],
   maskEmail: true,
 });
 
@@ -57,6 +58,15 @@ app.route(
     getDedupKv: () => ENV.DEDUP_KV,
     getCloudflareSecret: () => ENV.CF_LOGPUSH_SECRET,
     getGitHubSecret: () => ENV.GITHUB_WEBHOOK_SECRET,
+    getIncidentWorkflow: () => ENV.INCIDENT_WORKFLOW,
+  }),
+);
+
+app.route(
+  "/approvals",
+  createApprovalRoutes({
+    getDedupKv: () => ENV.DEDUP_KV,
+    getTokenSecret: () => ENV.APPROVAL_TOKEN_SECRET,
     getIncidentWorkflow: () => ENV.INCIDENT_WORKFLOW,
   }),
 );

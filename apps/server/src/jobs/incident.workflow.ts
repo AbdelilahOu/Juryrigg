@@ -1,4 +1,10 @@
 import {
+  buildApprovalEmail,
+  createApprovalNonce,
+  signApprovalToken,
+  type ApprovalEmailPort,
+} from "@Juryrigg/api/modules/approvals/index";
+import {
   inspectIncidentCode,
   type ArtifactRepoRef,
   type ArtifactsReaderPort,
@@ -38,17 +44,21 @@ import {
   type ClefTriagePort,
   type ClefTriageResult,
 } from "../adapters/clef";
+import { createCloudflareEmailAdapter } from "../adapters/email";
 import { initServerLogger } from "../http/middleware/logging";
 
 export type { IncidentWorkflowParams } from "@Juryrigg/infra/alchemy.run";
 
+export const SEND_APPROVAL_EMAIL_STEP_NAME = "send-approval-email";
 export const HUMAN_APPROVAL_STEP_NAME = "human-approval";
 export const HUMAN_APPROVAL_EVENT_TYPE = "human-approval";
 export const HUMAN_APPROVAL_TIMEOUT = "24 hours" as const;
+export const DEFAULT_APPROVAL_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
 export const humanApprovalEventPayloadSchema = z.strictObject({
   decision: z.enum(["approved", "rejected"]),
   decidedBy: z.string().trim().min(1).optional(),
+  actor: z.string().trim().min(1).optional(),
   reason: z.string().trim().min(1).optional(),
 });
 
@@ -77,12 +87,22 @@ export interface IncidentWorkflowStep {
   ): Promise<WorkflowStepEvent<T>>;
 }
 
+export interface IncidentWorkflowApprovalConfig {
+  from: string;
+  to: string;
+  baseUrl: string;
+  tokenSecret: string;
+  tokenTtlSeconds?: number;
+}
+
 export interface IncidentWorkflowDeps {
   db: Database;
   artifacts: ArtifactsReaderPort;
   ai: WorkersAiPort;
   clefTriage?: ClefTriagePort;
   patchableThreshold?: number;
+  approvalEmail?: ApprovalEmailPort;
+  approvalConfig?: IncidentWorkflowApprovalConfig;
   workflowInstanceId: string;
   model?: string;
   inspectLimits?: InspectCodeLimitsInput;
@@ -105,6 +125,7 @@ interface LoadedIncidentContext {
   incidentId: string;
   source: IncidentSource;
   prNumber: number | null;
+  commitSha: string | null;
   title: string;
   errorMessage: string;
   stackTrace: string | null;
@@ -147,6 +168,21 @@ function resolveRepoTarget(
 
   const ref = incident.commitSha ?? serviceMapping?.defaultBranch ?? "main";
   return { owner, repo, ref };
+}
+
+function mapConfidenceToNumeric(confidence: DiagnosisConfidence): number {
+  switch (confidence) {
+    case "high":
+      return 0.9;
+    case "medium":
+      return 0.65;
+    case "low":
+      return 0.35;
+  }
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
 }
 
 function mapProbabilityToConfidence(probability: number): DiagnosisConfidence {
@@ -222,6 +258,7 @@ export async function runIncidentWorkflowSteps(
       incidentId: started.incident.id,
       source: started.incident.source,
       prNumber: started.incident.prNumber,
+      commitSha: started.incident.commitSha,
       title: started.incident.title,
       errorMessage: started.incident.errorMessage,
       stackTrace: started.incident.stackTrace,
@@ -450,6 +487,90 @@ export async function runIncidentWorkflowSteps(
     status: "awaiting_approval",
   });
 
+  if (deps.approvalEmail && deps.approvalConfig) {
+    const approvalEmail = deps.approvalEmail;
+    const approvalConfig = deps.approvalConfig;
+
+    const emailDispatch = await step.do<{ sent: true; expiresAt: string }>(
+      SEND_APPROVAL_EMAIL_STEP_NAME,
+      async () => {
+        const ttlSeconds = approvalConfig.tokenTtlSeconds ?? DEFAULT_APPROVAL_TOKEN_TTL_SECONDS;
+        const exp = Math.floor(now().getTime() / 1000) + ttlSeconds;
+        const expiresAt = new Date(exp * 1000).toISOString();
+
+        const approveToken = await signApprovalToken(
+          {
+            incidentId: loaded.incidentId,
+            diagnosisId,
+            workflowInstanceId: deps.workflowInstanceId,
+            action: "approve",
+            nonce: createApprovalNonce(),
+            exp,
+          },
+          approvalConfig.tokenSecret,
+        );
+
+        const rejectToken = await signApprovalToken(
+          {
+            incidentId: loaded.incidentId,
+            diagnosisId,
+            workflowInstanceId: deps.workflowInstanceId,
+            action: "reject",
+            nonce: createApprovalNonce(),
+            exp,
+          },
+          approvalConfig.tokenSecret,
+        );
+
+        const baseUrl = normalizeBaseUrl(approvalConfig.baseUrl);
+        const approveUrl = `${baseUrl}/approvals/${encodeURIComponent(approveToken)}`;
+        const rejectUrl = `${baseUrl}/approvals/${encodeURIComponent(rejectToken)}`;
+
+        const normalizedCommitSha =
+          loaded.commitSha && loaded.commitSha.length >= 7 && loaded.commitSha.length <= 40
+            ? loaded.commitSha
+            : undefined;
+
+        const emailMessage = buildApprovalEmail(
+          {
+            incidentId: loaded.incidentId,
+            incidentTitle: loaded.title,
+            incidentSummary: loaded.errorMessage,
+            serviceName: loaded.serviceName,
+            repoName: loaded.repo ? `${loaded.repo.owner}/${loaded.repo.repo}` : loaded.serviceName,
+            ...(loaded.repo?.ref ? { ref: loaded.repo.ref } : {}),
+            ...(loaded.prNumber && loaded.prNumber > 0 ? { prNumber: loaded.prNumber } : {}),
+            ...(normalizedCommitSha ? { commitSha: normalizedCommitSha } : {}),
+            ...(triage ? { severity: triage.severityLevel } : {}),
+            confidence:
+              triage?.isPatchableInCode ?? mapConfidenceToNumeric(diagnosis.pass1.confidence),
+            diagnosisSummary: diagnosis.pass2?.summary ?? diagnosis.pass1.reasoning,
+            unifiedDiff: diagnosis.pass2?.unifiedDiff ?? "(No diff generated)",
+            approveUrl,
+            rejectUrl,
+            expiresAt,
+          },
+          {
+            from: approvalConfig.from,
+            to: approvalConfig.to,
+          },
+        );
+
+        await approvalEmail.send(emailMessage);
+        return { sent: true, expiresAt };
+      },
+    );
+
+    log.info({
+      workflow: "IncidentWorkflow",
+      step: SEND_APPROVAL_EMAIL_STEP_NAME,
+      incidentId: loaded.incidentId,
+      workflowInstanceId: deps.workflowInstanceId,
+      diagnosisId,
+      expiresAt: emailDispatch.expiresAt,
+    });
+  }
+
   const approvalEvent = await step.waitForEvent<HumanApprovalEventPayload>(
     HUMAN_APPROVAL_STEP_NAME,
     {
@@ -499,12 +620,27 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
     const artifacts = createArtifactsReaderAdapter(this.env.ARTIFACTS);
     const ai = createWorkersAiAdapter(this.env.AI);
     const clefTriage = createCloudflareClefTriageAdapter(this.env.AI);
+    const approvalEmail = createCloudflareEmailAdapter(this.env.EMAIL);
+    const approvalConfig =
+      this.env.APPROVAL_TOKEN_SECRET &&
+      this.env.APPROVAL_FROM_EMAIL &&
+      this.env.APPROVAL_TO_EMAIL &&
+      this.env.BETTER_AUTH_URL
+        ? {
+            from: this.env.APPROVAL_FROM_EMAIL,
+            to: this.env.APPROVAL_TO_EMAIL,
+            baseUrl: this.env.BETTER_AUTH_URL,
+            tokenSecret: this.env.APPROVAL_TOKEN_SECRET,
+          }
+        : undefined;
 
     return runIncidentWorkflowSteps(event.payload, step, {
       db,
       artifacts,
       ai,
       clefTriage,
+      approvalEmail,
+      approvalConfig,
       workflowInstanceId: event.instanceId,
     });
   }

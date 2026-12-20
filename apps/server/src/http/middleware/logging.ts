@@ -58,6 +58,7 @@ export const EVLOG_REDACT_CONFIG: RedactConfig = {
     /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
     /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
     /\bsha256=[a-fA-F0-9]{32,}\b/g,
+    /\/approvals\/[A-Za-z0-9._~%-]+/g,
   ],
 };
 

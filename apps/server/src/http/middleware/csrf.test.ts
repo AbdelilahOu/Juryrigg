@@ -57,17 +57,27 @@ describe("createCsrfGuard", () => {
     expect(res.status).toBe(200);
   });
 
-  it("exempts configured webhook routes from Origin enforcement", async () => {
+  it("exempts configured webhook and approval callback routes from Origin enforcement", async () => {
     const app = createTestApp();
 
-    const exemptRes = await app.request("https://api.example.test/webhooks/github", {
+    const exemptWebhookRes = await app.request("https://api.example.test/webhooks/github", {
       method: "POST",
     });
-    expect(exemptRes.status).toBe(200);
+    expect(exemptWebhookRes.status).toBe(200);
 
-    const nonExemptRes = await app.request("https://api.example.test/webhooks-other", {
+    const exemptApprovalRes = await app.request("https://api.example.test/approvals/signed-token", {
       method: "POST",
     });
-    expect(nonExemptRes.status).toBe(403);
+    expect(exemptApprovalRes.status).toBe(200);
+
+    const nonExemptWebhookRes = await app.request("https://api.example.test/webhooks-other", {
+      method: "POST",
+    });
+    expect(nonExemptWebhookRes.status).toBe(403);
+
+    const nonExemptApprovalRes = await app.request("https://api.example.test/approvals-other", {
+      method: "POST",
+    });
+    expect(nonExemptApprovalRes.status).toBe(403);
   });
 });
