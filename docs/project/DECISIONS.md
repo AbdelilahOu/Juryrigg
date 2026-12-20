@@ -148,3 +148,24 @@ Short records. Newest last. Format: context → decision → consequence.
 - **Consequence:** Zero output-token billing on triage, calibrated probability-driven
   branching without fragile text parsing, fewer wasted Artifacts/AI operations, and clean
   separation between code bugs and setup/configuration issues.
+
+## ADR-010 — Cloudflare Email Service as primary human-in-the-loop approval channel (Phase 4)
+
+- **Context:** Juryrigg needs a reliable, low-setup, zero-external-API-key human-in-the-loop
+  approval channel before any code patch is applied or pushed. The account already has
+  `ar7al.dev` (`contact@ar7al.dev`) onboarded on Cloudflare Email Service with
+  `abdelilah4dev@gmail.com` verified as destination.
+- **Decision:** Use **Cloudflare Email Service** (`Cloudflare.Email.SendEmail` in Alchemy 2 →
+  `env.EMAIL.send({ from, to, subject, text, html })`) as the primary human-in-the-loop approval
+  channel, with Discord/Slack/Telegram deferred as optional future adapters behind the same
+  notification port.
+  - Approval links carry short-lived, constant-time HMAC-SHA256-signed tokens bound to
+    `(incidentId, diagnosisId, workflowInstanceId, action, nonce, exp)` with single-use nonce
+    consumption in KV (`DEDUP_KV`).
+  - `GET /approvals/:token` renders a safe HTML confirmation page and **never mutates state**
+    so email security scanners and link prefetchers cannot auto-approve a fix.
+  - `POST /approvals/:token` verifies the token, consumes the single-use nonce, and fires
+    `INCIDENT_WORKFLOW.get(workflowInstanceId).sendEvent({ type: "human-approval", ... })`.
+- **Consequence:** Zero third-party webhook secrets or chat-bot hosting required to ship MVP
+  approvals, native Cloudflare binding with local emulation, and strong protection against
+  accidental link-prefetch approvals.
