@@ -9,6 +9,11 @@ import {
   listIncidentDiagnoses,
 } from "@Juryrigg/api/modules/incidents/incidents.service";
 import { ingestCloudflareWebhook } from "@Juryrigg/api/modules/ingestion/index";
+import {
+  createInMemoryArtifactsWorkspace,
+  createInMemoryGitHubPrPort,
+  createInMemoryGitPatchRuntime,
+} from "@Juryrigg/api/modules/patching/index";
 import { createServiceMapping } from "@Juryrigg/api/modules/service-mappings/service-mappings.service";
 import {
   createInMemoryDedupKv,
@@ -32,10 +37,12 @@ import {
 import { CLEF_MODEL_ID, createInMemoryClefTriageFake } from "../adapters/clef";
 import { initServerLogger } from "../http/middleware/logging";
 import {
+  EXECUTE_APPROVED_PATCH_STEP_NAME,
   HUMAN_APPROVAL_EVENT_TYPE,
   HUMAN_APPROVAL_STEP_NAME,
   HUMAN_APPROVAL_TIMEOUT,
   IncidentWorkflowError,
+  RECORD_PATCH_RESULT_STEP_NAME,
   runIncidentWorkflowSteps,
   SEND_APPROVAL_EMAIL_STEP_NAME,
   type HumanApprovalEventPayload,
@@ -691,6 +698,291 @@ describe("IncidentWorkflow", () => {
     expect(result.status).toBe("dismissed");
     expect(fakeEmail.sent).toHaveLength(0);
     expect(fakeStep.executedSteps).not.toContain(SEND_APPROVAL_EMAIL_STEP_NAME);
+  });
+
+  it("executes approved patch, persists patch metadata, marks patched, and tears down ephemeral Artifacts repo", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const initialSource =
+      "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n";
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts": initialSource,
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const artifactsWorkspace = createInMemoryArtifactsWorkspace();
+    const gitRuntime = createInMemoryGitPatchRuntime({
+      initialFiles: { "src/checkout.ts": initialSource },
+      commitSha: "feedface1234567890feedface1234567890abcd",
+    });
+    const githubPr = createInMemoryGitHubPrPort({ nextPrNumber: 42 });
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "approved",
+          decidedBy: "test-user-owner",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      patching: {
+        artifactsWorkspace,
+        gitRuntime,
+        githubPr,
+      },
+      workflowInstanceId: "wf-patched-1",
+    });
+
+    expect(result.status).toBe("patched");
+    expect(result.decision).toBe("approved");
+    expect(result.patch).toMatchObject({
+      commitSha: "feedface1234567890feedface1234567890abcd",
+      prNumber: 42,
+      prUrl: "https://github.com/acme/checkout/pull/42",
+      filesModified: ["src/checkout.ts"],
+      teardownCompleted: true,
+    });
+    expect(result.patch?.branchName).toMatch(/^juryrigg\/fix-/);
+
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-awaiting-approval",
+      "record-approval-decision",
+      EXECUTE_APPROVED_PATCH_STEP_NAME,
+      RECORD_PATCH_RESULT_STEP_NAME,
+    ]);
+
+    expect(artifactsWorkspace.forks).toHaveLength(1);
+    expect(artifactsWorkspace.tokenMints).toHaveLength(1);
+    expect(artifactsWorkspace.deletions).toHaveLength(1);
+    expect(artifactsWorkspace.activeRepos.size).toBe(0);
+    expect(gitRuntime.pushedCommits).toHaveLength(1);
+    expect(githubPr.createdPrs).toHaveLength(1);
+    expect(githubPr.createdPrs[0]?.baseBranch).toBe("main");
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("patched");
+    expect(updatedIncident.patchBranch).toBe(result.patch?.branchName);
+    expect(updatedIncident.patchCommitSha).toBe("feedface1234567890feedface1234567890abcd");
+    expect(updatedIncident.patchPrUrl).toBe("https://github.com/acme/checkout/pull/42");
+  });
+
+  it("never touches Artifacts write, Git runtime, or GitHub PR APIs when human approval is rejected", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const initialSource =
+      "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n";
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts": initialSource,
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const artifactsWorkspace = createInMemoryArtifactsWorkspace();
+    const gitRuntime = createInMemoryGitPatchRuntime({
+      initialFiles: { "src/checkout.ts": initialSource },
+    });
+    const githubPr = createInMemoryGitHubPrPort();
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "rejected",
+          decidedBy: "test-user-owner",
+          reason: "Will fix manually",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      patching: {
+        artifactsWorkspace,
+        gitRuntime,
+        githubPr,
+      },
+      workflowInstanceId: "wf-rejected-with-patching-1",
+    });
+
+    expect(result.status).toBe("rejected");
+    expect(result.decision).toBe("rejected");
+    expect(result.patch).toBeUndefined();
+    expect(fakeStep.executedSteps).not.toContain(EXECUTE_APPROVED_PATCH_STEP_NAME);
+    expect(fakeStep.executedSteps).not.toContain(RECORD_PATCH_RESULT_STEP_NAME);
+
+    expect(artifactsWorkspace.forks).toHaveLength(0);
+    expect(artifactsWorkspace.tokenMints).toHaveLength(0);
+    expect(artifactsWorkspace.deletions).toHaveLength(0);
+    expect(gitRuntime.calls).toHaveLength(0);
+    expect(githubPr.createdPrs).toHaveLength(0);
+    expect(githubPr.comments).toHaveLength(0);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("rejected");
+    expect(updatedIncident.patchBranch).toBeNull();
+    expect(updatedIncident.patchCommitSha).toBeNull();
+    expect(updatedIncident.patchPrUrl).toBeNull();
+  });
+
+  it("guarantees ephemeral Artifacts repo teardown when patch application or push throws", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const initialSource =
+      "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n";
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts": initialSource,
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const artifactsWorkspace = createInMemoryArtifactsWorkspace();
+    const gitRuntime = createInMemoryGitPatchRuntime({
+      initialFiles: { "src/checkout.ts": initialSource },
+      failOnPush: new Error("Simulated git push rejection"),
+    });
+    const githubPr = createInMemoryGitHubPrPort();
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "approved",
+          decidedBy: "test-user-owner",
+        };
+      },
+    });
+
+    await expect(
+      runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+        db: testDb.db,
+        artifacts,
+        ai: fakeAi.port,
+        patching: {
+          artifactsWorkspace,
+          gitRuntime,
+          githubPr,
+        },
+        workflowInstanceId: "wf-patch-push-fail-1",
+      }),
+    ).rejects.toThrowError("Simulated git push rejection");
+
+    expect(artifactsWorkspace.forks).toHaveLength(1);
+    expect(artifactsWorkspace.deletions).toHaveLength(1);
+    expect(artifactsWorkspace.activeRepos.size).toBe(0);
+    expect(githubPr.createdPrs).toHaveLength(0);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("approved");
+    expect(updatedIncident.patchBranch).toBeNull();
+    expect(updatedIncident.patchCommitSha).toBeNull();
+    expect(updatedIncident.patchPrUrl).toBeNull();
+  });
+
+  it("guarantees ephemeral Artifacts repo teardown when GitHub PR creation throws", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const initialSource =
+      "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n";
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts": initialSource,
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const artifactsWorkspace = createInMemoryArtifactsWorkspace();
+    const gitRuntime = createInMemoryGitPatchRuntime({
+      initialFiles: { "src/checkout.ts": initialSource },
+    });
+    const githubPr = createInMemoryGitHubPrPort({
+      failOnCreatePr: new Error("GitHub API 500"),
+    });
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "approved",
+          decidedBy: "test-user-owner",
+        };
+      },
+    });
+
+    await expect(
+      runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+        db: testDb.db,
+        artifacts,
+        ai: fakeAi.port,
+        patching: {
+          artifactsWorkspace,
+          gitRuntime,
+          githubPr,
+        },
+        workflowInstanceId: "wf-patch-pr-fail-1",
+      }),
+    ).rejects.toThrowError("GitHub API 500");
+
+    expect(artifactsWorkspace.forks).toHaveLength(1);
+    expect(artifactsWorkspace.deletions).toHaveLength(1);
+    expect(artifactsWorkspace.activeRepos.size).toBe(0);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("approved");
+    expect(updatedIncident.patchBranch).toBeNull();
+    expect(updatedIncident.patchCommitSha).toBeNull();
+    expect(updatedIncident.patchPrUrl).toBeNull();
   });
 });
 

@@ -40,6 +40,9 @@ export const incidents = sqliteTable(
     commitSha: text("commit_sha"),
     prNumber: integer("pr_number"),
     workflowInstanceId: text("workflow_instance_id"),
+    patchBranch: text("patch_branch"),
+    patchCommitSha: text("patch_commit_sha"),
+    patchPrUrl: text("patch_pr_url"),
     occurrenceCount: integer("occurrence_count").default(1).notNull(),
     firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

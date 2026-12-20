@@ -19,9 +19,17 @@ import {
 } from "@Juryrigg/api/modules/diagnosis/index";
 import {
   persistIncidentDiagnosis,
+  recordIncidentPatchResult,
   startIncidentDiagnosis,
   updateIncidentStatus,
 } from "@Juryrigg/api/modules/incidents/incidents.service";
+import {
+  executeApprovedPatch,
+  type ArtifactsWorkspacePort,
+  type GitHubPullRequestPort,
+  type GitPatchRuntime,
+  type PatchExecutionResult,
+} from "@Juryrigg/api/modules/patching/index";
 import { createDb, type Database } from "@Juryrigg/db";
 import type { DiagnosisConfidence } from "@Juryrigg/db/schema/incident-diagnoses";
 import type { IncidentSource } from "@Juryrigg/db/schema/incidents";
@@ -37,7 +45,8 @@ import { log } from "evlog";
 import { z } from "zod";
 
 import { createWorkersAiAdapter } from "../adapters/ai";
-import { createArtifactsReaderAdapter } from "../adapters/artifacts";
+import { createArtifactsReaderAdapter, formatArtifactsRepoName } from "../adapters/artifacts";
+import { createArtifactsWorkspaceAdapter } from "../adapters/artifacts-workspace";
 import {
   createCloudflareClefTriageAdapter,
   DEFAULT_PATCHABLE_THRESHOLD,
@@ -45,6 +54,8 @@ import {
   type ClefTriageResult,
 } from "../adapters/clef";
 import { createCloudflareEmailAdapter } from "../adapters/email";
+import { createIsomorphicGitRuntime } from "../adapters/git-runtime";
+import { createGitHubAdapter } from "../adapters/github";
 import { initServerLogger } from "../http/middleware/logging";
 
 export type { IncidentWorkflowParams } from "@Juryrigg/infra/alchemy.run";
@@ -54,6 +65,8 @@ export const HUMAN_APPROVAL_STEP_NAME = "human-approval";
 export const HUMAN_APPROVAL_EVENT_TYPE = "human-approval";
 export const HUMAN_APPROVAL_TIMEOUT = "24 hours" as const;
 export const DEFAULT_APPROVAL_TOKEN_TTL_SECONDS = 24 * 60 * 60;
+export const EXECUTE_APPROVED_PATCH_STEP_NAME = "execute-approved-patch";
+export const RECORD_PATCH_RESULT_STEP_NAME = "record-patch-result";
 
 export const humanApprovalEventPayloadSchema = z.strictObject({
   decision: z.enum(["approved", "rejected"]),
@@ -64,7 +77,9 @@ export const humanApprovalEventPayloadSchema = z.strictObject({
 
 export type HumanApprovalEventPayload = z.infer<typeof humanApprovalEventPayloadSchema>;
 
-export type IncidentWorkflowErrorCode = "INCIDENT_NOT_FOUND";
+export type IncidentWorkflowErrorCode =
+  | "INCIDENT_NOT_FOUND"
+  | "PATCH_EXECUTION_PRECONDITION_FAILED";
 
 export class IncidentWorkflowError extends Error {
   readonly code: IncidentWorkflowErrorCode;
@@ -95,6 +110,12 @@ export interface IncidentWorkflowApprovalConfig {
   tokenTtlSeconds?: number;
 }
 
+export interface IncidentWorkflowPatchingDeps {
+  artifactsWorkspace: ArtifactsWorkspacePort;
+  gitRuntime: GitPatchRuntime;
+  githubPr: GitHubPullRequestPort;
+}
+
 export interface IncidentWorkflowDeps {
   db: Database;
   artifacts: ArtifactsReaderPort;
@@ -103,6 +124,7 @@ export interface IncidentWorkflowDeps {
   patchableThreshold?: number;
   approvalEmail?: ApprovalEmailPort;
   approvalConfig?: IncidentWorkflowApprovalConfig;
+  patching?: IncidentWorkflowPatchingDeps;
   workflowInstanceId: string;
   model?: string;
   inspectLimits?: InspectCodeLimitsInput;
@@ -114,10 +136,11 @@ export interface IncidentWorkflowResult {
   incidentId: string;
   diagnosisId: string;
   isCodeBug: boolean;
-  status: "dismissed" | "approved" | "rejected";
+  status: "dismissed" | "approved" | "rejected" | "patched";
   filesReadCount: number;
   estimatedOps: number;
   decision?: "approved" | "rejected";
+  patch?: PatchExecutionResult;
   triage?: ClefTriageResult;
 }
 
@@ -131,6 +154,7 @@ interface LoadedIncidentContext {
   stackTrace: string | null;
   serviceName: string;
   repo: ArtifactRepoRef | null;
+  defaultBranch: string;
 }
 
 function toDiagnosisSource(
@@ -249,6 +273,7 @@ export async function runIncidentWorkflowSteps(
     }
 
     const repo = resolveRepoTarget(started.incident, started.serviceMapping);
+    const defaultBranch = started.serviceMapping?.defaultBranch ?? "main";
     const serviceName =
       started.incident.serviceName ??
       started.serviceMapping?.serviceName ??
@@ -264,6 +289,7 @@ export async function runIncidentWorkflowSteps(
       stackTrace: started.incident.stackTrace,
       serviceName,
       repo,
+      defaultBranch,
     };
   });
 
@@ -594,6 +620,100 @@ export async function runIncidentWorkflowSteps(
     decision,
   });
 
+  if (decision === "approved" && deps.patching) {
+    const patching = deps.patching;
+
+    const patchResult = await step.do<PatchExecutionResult>(
+      EXECUTE_APPROVED_PATCH_STEP_NAME,
+      async () => {
+        if (!loaded.repo) {
+          throw new IncidentWorkflowError(
+            "PATCH_EXECUTION_PRECONDITION_FAILED",
+            `Cannot execute approved patch for incident "${loaded.incidentId}": repository target is missing.`,
+          );
+        }
+
+        const unifiedDiff = diagnosis.pass2?.unifiedDiff;
+        if (!unifiedDiff) {
+          throw new IncidentWorkflowError(
+            "PATCH_EXECUTION_PRECONDITION_FAILED",
+            `Cannot execute approved patch for incident "${loaded.incidentId}": Pass 2 unified diff is missing.`,
+          );
+        }
+
+        return executeApprovedPatch(
+          {
+            incidentId: loaded.incidentId,
+            owner: loaded.repo.owner,
+            repo: loaded.repo.repo,
+            baseBranch: loaded.defaultBranch,
+            defaultBranch: loaded.defaultBranch,
+            unifiedDiff,
+            diagnosisSummary: diagnosis.pass2?.summary ?? diagnosis.pass1.reasoning,
+            ...(loaded.prNumber && loaded.prNumber > 0
+              ? { existingPrNumber: loaded.prNumber }
+              : {}),
+          },
+          {
+            artifacts: patching.artifactsWorkspace,
+            gitRuntime: patching.gitRuntime,
+            github: patching.githubPr,
+          },
+        );
+      },
+    );
+
+    log.info({
+      workflow: "IncidentWorkflow",
+      step: EXECUTE_APPROVED_PATCH_STEP_NAME,
+      incidentId: loaded.incidentId,
+      workflowInstanceId: deps.workflowInstanceId,
+      patchBranch: patchResult.branchName,
+      patchCommitSha: patchResult.commitSha,
+      patchPrNumber: patchResult.prNumber,
+      patchPrUrl: patchResult.prUrl,
+      filesModifiedCount: patchResult.filesModified.length,
+      teardownCompleted: patchResult.teardownCompleted,
+    });
+
+    await step.do<{ status: "patched" }>(RECORD_PATCH_RESULT_STEP_NAME, async () => {
+      await recordIncidentPatchResult(
+        deps.db,
+        loaded.incidentId,
+        {
+          patchBranch: patchResult.branchName,
+          patchCommitSha: patchResult.commitSha,
+          patchPrUrl: patchResult.prUrl,
+        },
+        now(),
+      );
+      return { status: "patched" };
+    });
+
+    log.info({
+      workflow: "IncidentWorkflow",
+      step: RECORD_PATCH_RESULT_STEP_NAME,
+      incidentId: loaded.incidentId,
+      workflowInstanceId: deps.workflowInstanceId,
+      status: "patched",
+      patchBranch: patchResult.branchName,
+      patchCommitSha: patchResult.commitSha,
+      patchPrUrl: patchResult.prUrl,
+    });
+
+    return {
+      incidentId: loaded.incidentId,
+      diagnosisId,
+      isCodeBug: true,
+      status: "patched",
+      filesReadCount: inspection.filesReadCount,
+      estimatedOps: inspection.estimatedOps,
+      decision,
+      patch: patchResult,
+      ...(triage ? { triage } : {}),
+    };
+  }
+
   return {
     incidentId: loaded.incidentId,
     diagnosisId,
@@ -603,6 +723,97 @@ export async function runIncidentWorkflowSteps(
     estimatedOps: inspection.estimatedOps,
     decision,
     ...(triage ? { triage } : {}),
+  };
+}
+
+export function createWorkflowPatchingDeps(
+  env: IncidentWorkflowRuntimeEnv,
+): IncidentWorkflowPatchingDeps {
+  const rawWorkspace = createArtifactsWorkspaceAdapter(env.ARTIFACTS);
+  const rawGitHub = createGitHubAdapter({ token: env.GITHUB_TOKEN });
+
+  const artifactsWorkspace: ArtifactsWorkspacePort = {
+    async createShallowFork(input) {
+      const fork = await rawWorkspace.createShallowFork({
+        sourceRepoName: formatArtifactsRepoName({
+          owner: input.owner,
+          repo: input.repo,
+          ref: input.baseBranch,
+        }),
+        targetRepoName: input.ephemeralName,
+        defaultBranchOnly: true,
+      });
+
+      return {
+        ephemeralName: fork.name,
+        cloneUrl: fork.remote,
+      };
+    },
+
+    async mintWriteToken(input) {
+      const minted = await rawWorkspace.mintWriteToken({
+        repoName: input.ephemeralName,
+        ttlSeconds: input.ttlSeconds,
+      });
+
+      return {
+        token: minted.plaintext,
+        expiresAt: minted.expiresAt,
+      };
+    },
+
+    async deleteEphemeralRepo(input) {
+      await rawWorkspace.deleteEphemeralRepo({
+        repoName: input.ephemeralName,
+      });
+    },
+  };
+
+  const gitRuntime: GitPatchRuntime = {
+    async applyCommitAndPush(input) {
+      const runtime = createIsomorphicGitRuntime({
+        maxRepoBytes: input.maxTreeBytes,
+      });
+      const pushed = await runtime.applyPatchAndPush({
+        remoteUrl: input.cloneUrl,
+        authToken: input.gitToken,
+        baseBranch: input.baseBranch,
+        targetBranch: input.targetBranch,
+        unifiedDiff: input.unifiedDiff,
+        commitMessage: input.commitMessage,
+        author: input.author,
+      });
+
+      return {
+        branchName: pushed.branch,
+        commitSha: pushed.commitSha,
+        filesModified: [...pushed.modifiedFiles, ...pushed.deletedFiles],
+      };
+    },
+  };
+
+  const githubPr: GitHubPullRequestPort = {
+    async createPullRequest(input) {
+      const pr = await rawGitHub.createPullRequest(input);
+      return {
+        prNumber: pr.number,
+        prUrl: pr.htmlUrl,
+      };
+    },
+
+    async commentOnPullRequest(input) {
+      const comment = await rawGitHub.commentOnPullRequest(input);
+      return {
+        prNumber: input.prNumber,
+        prUrl: comment.htmlUrl,
+      };
+    },
+  };
+
+  return {
+    artifactsWorkspace,
+    gitRuntime,
+    githubPr,
   };
 }
 
@@ -633,6 +844,7 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
             tokenSecret: this.env.APPROVAL_TOKEN_SECRET,
           }
         : undefined;
+    const patching = createWorkflowPatchingDeps(this.env);
 
     return runIncidentWorkflowSteps(event.payload, step, {
       db,
@@ -641,6 +853,7 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
       clefTriage,
       approvalEmail,
       approvalConfig,
+      patching,
       workflowInstanceId: event.instanceId,
     });
   }
