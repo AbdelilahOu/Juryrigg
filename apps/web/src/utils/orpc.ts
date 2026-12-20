@@ -8,8 +8,23 @@ import { QueryCache, QueryClient } from "@tanstack/solid-query";
 import { ENV } from "../env.public";
 
 const link = new RPCLink({
-  url: `${ENV.VITE_SERVER_URL.replace(/\/$/, "")}/rpc`,
-  headers: () => getRequestEvent()?.request.headers ?? {},
+  url: () =>
+    typeof window !== "undefined"
+      ? `${window.location.origin}/rpc`
+      : `${ENV.VITE_SERVER_URL.replace(/\/$/, "")}/rpc`,
+  headers: () => {
+    const req = getRequestEvent()?.request;
+    if (!req) {
+      return {};
+    }
+    const headers: Record<string, string> = {};
+    const cookie = req.headers.get("cookie");
+    if (cookie) {
+      headers.cookie = cookie;
+    }
+    headers.origin = req.headers.get("origin") ?? new URL(req.url).origin;
+    return headers;
+  },
   fetch(url, options) {
     return fetch(url, {
       ...options,
