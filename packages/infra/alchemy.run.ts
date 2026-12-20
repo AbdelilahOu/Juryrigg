@@ -8,6 +8,8 @@ export const db = Cloudflare.D1.Database("database", {
   migrations: "../../packages/db/src/migrations",
 });
 
+export const dedupKv = Cloudflare.KV.Namespace("dedup");
+
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
   compatibility: {
@@ -15,6 +17,7 @@ export const server = Cloudflare.Worker("server", {
   },
   env: {
     DB: db,
+    DEDUP_KV: dedupKv,
     CORS_ORIGIN: Config.String("CORS_ORIGIN"),
     BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
     BETTER_AUTH_URL: Cloudflare.Worker.URL,
