@@ -10,7 +10,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | 3     | Durable Workflow, Artifacts inspection & Workers AI | Complete    |
 | 4     | Human-in-the-loop approval (Cloudflare Email)       | Complete    |
 | 5     | Patch application, GitHub PR push & repo teardown   | Complete    |
-| 6     | Dashboard UI, service-to-repo mapping & policies    | Not started |
+| 6     | Dashboard UI, service-to-repo mapping & policies    | In progress |
 | 7     | Production readiness, security & free-tier budgets  | Not started |
 
 ## Phase 0 — complete
@@ -80,11 +80,16 @@ Tracking issue: #41 (ADR-005, ADR-006, ADR-008)
 - #44 (PR #47) — Post-approval patch execution, PR URL/commit persistence in D1 `incidents`, and
   `"patched"` transition in `IncidentWorkflow`
 
-## Phase 6 — Dashboard UI, service-to-repo mapping & policies
+## Phase 6 — Dashboard UI, service-to-repo mapping & policies (#48)
 
-- Repository & Worker/Pages service mapping management
-- Incident feed, Workflow status timeline, diagnosis & diff viewer
-- Notification channel configuration and per-repo guardrails
+Tracking issue: #48
+
+- #50 — `user_policies` D1 schema/migration, owner-scoped `policies` oRPC router, and
+  `incidents.getWithDiagnoses` (`packages/db`, `packages/api`)
+- #49 — Solid 2 dashboard app shell, UI primitives, Service Mappings CRUD panel, and Policies
+  settings form (`apps/web`)
+- #51 — Filterable incident feed, Workflow status timeline, diagnosis & unified diff viewer,
+  and thin `/dashboard*` filesystem routes wired to oRPC (`apps/web`)
 
 ## Phase 7 — Production readiness, security & free-tier budgets
 
