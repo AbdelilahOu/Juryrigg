@@ -13,6 +13,9 @@ import {
   recordIncidentPatchResultInputSchema,
   type DismissIncidentInput,
   type GetIncidentByIdInput,
+  type GetIncidentWithDiagnosesInput,
+  type IncidentDiagnosisOutput,
+  type IncidentWithDiagnosesOutput,
   type ListIncidentsInput,
   type RecordIncidentPatchResultInput,
 } from "./incidents.schemas";
@@ -62,6 +65,49 @@ export async function getIncidentById(
   }
 
   return incident;
+}
+
+function parseAffectedFiles(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === "string");
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function toIncidentDiagnosisOutput(row: IncidentDiagnosis): IncidentDiagnosisOutput {
+  return {
+    id: row.id,
+    incidentId: row.incidentId,
+    isCodeBug: row.isCodeBug,
+    confidence: row.confidence,
+    reasoning: row.reasoning,
+    summary: row.summary,
+    unifiedDiff: row.unifiedDiff,
+    affectedFiles: parseAffectedFiles(row.affectedFilesJson),
+    filesReadCount: row.filesReadCount,
+    model: row.model,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export async function getIncidentWithDiagnoses(
+  db: Database,
+  userId: string,
+  input: GetIncidentWithDiagnosesInput,
+): Promise<IncidentWithDiagnosesOutput> {
+  const incident = await getIncidentById(db, userId, input);
+  const diagnosisRows = await listIncidentDiagnoses(db, incident.id);
+
+  return {
+    incident,
+    diagnoses: diagnosisRows.map(toIncidentDiagnosisOutput),
+  };
 }
 
 export async function dismissIncident(

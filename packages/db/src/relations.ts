@@ -20,6 +20,11 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.user.id,
       to: r.incidents.userId,
     }),
+    userPolicy: r.one.userPolicies({
+      from: r.user.id,
+      to: r.userPolicies.userId,
+      optional: true,
+    }),
   },
   session: {
     user: r.one.user({
@@ -62,6 +67,12 @@ export const relations = defineRelations(schema, (r) => ({
     incident: r.one.incidents({
       from: r.incidentDiagnoses.incidentId,
       to: r.incidents.id,
+    }),
+  },
+  userPolicies: {
+    user: r.one.user({
+      from: r.userPolicies.userId,
+      to: r.user.id,
     }),
   },
 }));
