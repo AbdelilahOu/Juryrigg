@@ -5,7 +5,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | Phase | Theme                                               | Status      |
 | ----- | --------------------------------------------------- | ----------- |
 | 0     | Repository and architecture setup                   | Complete    |
-| 1     | Foundation & Cloudflare bindings spike              | In progress |
+| 1     | Foundation & Cloudflare bindings spike              | Complete    |
 | 2     | Event ingestion, normalization & deduplication      | Not started |
 | 3     | Durable Workflow, Artifacts inspection & Workers AI | Not started |
 | 4     | Human-in-the-loop approval (Discord/Slack/Telegram) | Not started |
@@ -19,16 +19,17 @@ Initial Better-T-Stack scaffold and documentation foundation (`AGENTS.md`, `CLAU
 `docs/project/`). Baseline findings in [ARCHITECTURE](ARCHITECTURE.md) and
 [DECISIONS](DECISIONS.md).
 
-## Phase 1 — Foundation & Cloudflare bindings spike (#1)
+## Phase 1 — complete (#1)
 
 Tracking issue: #1
 
-- #2 — Spike: Alchemy support and local simulation for Cloudflare Workflows, Artifacts, Workers AI,
-  and KV; evaluate `isomorphic-git` vs Sandbox SDK for patch/commit/push
-- #3 — Test harness: API/oRPC, domain services, ownership helpers (`packages/api`), and Solid 2 UI component tests (`apps/web`); no DB or infra test suites
-- #4 — Auth & proxy hardening: same-origin web Worker proxy, SSR session guard, CSRF/origin checks,
-  and evlog redaction
-- #5 — CI workflow: `env:generate`, lint, format, type check, tests, and build on PRs
+- #2 (PR #6) — Spike: Alchemy support and local simulation for Cloudflare Workflows, Artifacts,
+  Workers AI, and KV; selected `isomorphic-git` in-Worker over Sandbox SDK (ADR-007, ADR-008)
+- #3 (PR #7) + #9 (PR #10) — Test harness: `vp test` for `packages/api` (oRPC, services, ownership),
+  `apps/server`, and `apps/web` (Solid 2 UI + node middleware projects); no DB or infra test suites
+- #4 (PR #8) — Auth & proxy hardening: same-origin web Worker proxy, SSR session guard,
+  CSRF/origin checks, `evlog` redaction, and first-party `sameSite: "lax"` cookies
+- #5 (PR #11) — CI workflow: GitHub Actions running `env:generate`, `check`, `test`, and `build`
 
 ## Phase 2 — Event ingestion, normalization & deduplication
 
