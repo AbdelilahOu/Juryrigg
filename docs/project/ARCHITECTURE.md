@@ -6,28 +6,28 @@ observability, diagnosis, approval, and patching pipeline runs on Cloudflare's e
 
 ## Core architecture & stack
 
-| Layer             | Service / Technology                         | Role in the system                                                                                    |
-| ----------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Ingestion         | Workers Logs / Logpush & GitHub Webhooks     | Captures unhandled exceptions, 5xx spikes, and opened/updated/failing PR & workflow events.           |
-| Orchestration     | Cloudflare Workflows                         | Durable, multi-step state machine; pauses via `step.waitForEvent()` while waiting for human approval. |
-| State & Dedup     | D1 (SQLite) / KV                             | Tracks active incidents, deduplicates noisy log spikes, maps Worker/Pages services to GitHub repos.   |
-| Code Workspace    | Cloudflare Artifacts                         | Programmable, ephemeral Git repos for cheap file reads (`repo.readFile()`) and shallow patch forks.   |
-| Intelligence      | Workers AI                                   | Two-pass coding model: verifies real code bugs vs transient blips, then generates unified diffs.      |
-| Git Runtime       | `isomorphic-git` (in-Worker) or Sandbox SDK  | Applies AI-generated diffs, creates a squashed commit, and pushes over Git Smart HTTP.                |
-| Human-in-the-Loop | Discord / Slack / Telegram Webhooks          | Sends diagnosis + proposed diff with Approve / Reject actions before anything touches GitHub.         |
-| Dashboard & API   | Solid 2 SSR (`apps/web`) + Hono/oRPC (`apps/server`) | Manages connected repos, service-to-repo mappings, incident history, and approval/policy settings. |
+| Layer             | Service / Technology                                 | Role in the system                                                                                    |
+| ----------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Ingestion         | Workers Logs / Logpush & GitHub Webhooks             | Captures unhandled exceptions, 5xx spikes, and opened/updated/failing PR & workflow events.           |
+| Orchestration     | Cloudflare Workflows                                 | Durable, multi-step state machine; pauses via `step.waitForEvent()` while waiting for human approval. |
+| State & Dedup     | D1 (SQLite) / KV                                     | Tracks active incidents, deduplicates noisy log spikes, maps Worker/Pages services to GitHub repos.   |
+| Code Workspace    | Cloudflare Artifacts                                 | Programmable, ephemeral Git repos for cheap file reads (`repo.readFile()`) and shallow patch forks.   |
+| Intelligence      | Workers AI                                           | Two-pass coding model: verifies real code bugs vs transient blips, then generates unified diffs.      |
+| Git Runtime       | `isomorphic-git` (in-Worker) or Sandbox SDK          | Applies AI-generated diffs, creates a squashed commit, and pushes over Git Smart HTTP.                |
+| Human-in-the-Loop | Discord / Slack / Telegram Webhooks                  | Sends diagnosis + proposed diff with Approve / Reject actions before anything touches GitHub.         |
+| Dashboard & API   | Solid 2 SSR (`apps/web`) + Hono/oRPC (`apps/server`) | Manages connected repos, service-to-repo mappings, incident history, and approval/policy settings.    |
 
 ## Repository layout
 
-| Path              | Role                                                                                                                                                             |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Solid 2 SSR app, its own Worker (dev `:3001`). Filesystem routes in `src/routes`, oRPC client in `src/utils/orpc.ts`, auth client in `src/lib/auth-client.ts`.  |
+| Path              | Role                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`        | Solid 2 SSR app, its own Worker (dev `:3001`). Filesystem routes in `src/routes`, oRPC client in `src/utils/orpc.ts`, auth client in `src/lib/auth-client.ts`.     |
 | `apps/server`     | Hono Worker (dev `:3000`). Entry `src/index.ts`, oRPC `/rpc`, OpenAPI `/api-reference`, Better Auth `/api/auth/*`, webhook ingestion, Workflows entrypoint, evlog. |
-| `packages/api`    | oRPC routers and `publicProcedure` / `protectedProcedure`. Context = `{ session, db }`. Domain modules go here.                                                  |
-| `packages/auth`   | Better Auth configuration (`src/index.ts`, `src/client.ts`) backed by Drizzle ORM.                                                                               |
-| `packages/db`     | Drizzle schema (`src/schema`), relations (`src/relations.ts`), migrations (`src/migrations`), drizzle-kit config.                                                |
-| `packages/infra`  | Alchemy stack (`alchemy.run.ts`): D1, Workers, and (as phases land) Workflows, Artifacts, Workers AI, KV. No wrangler.                                           |
-| `packages/config` | Shared `tsconfig.base.json`.                                                                                                                                     |
+| `packages/api`    | oRPC routers and `publicProcedure` / `protectedProcedure`. Context = `{ session, db }`. Domain modules go here.                                                    |
+| `packages/auth`   | Better Auth configuration (`src/index.ts`, `src/client.ts`) backed by Drizzle ORM.                                                                                 |
+| `packages/db`     | Drizzle schema (`src/schema`), relations (`src/relations.ts`), migrations (`src/migrations`), drizzle-kit config.                                                  |
+| `packages/infra`  | Alchemy stack (`alchemy.run.ts`): D1, Workers, and (as phases land) Workflows, Artifacts, Workers AI, KV. No wrangler.                                             |
+| `packages/config` | Shared `tsconfig.base.json`.                                                                                                                                       |
 
 ## End-to-end execution flow
 
@@ -64,8 +64,8 @@ Browser ──► web Worker (apps/web, dev :3001)
   - `<module>.router.ts`: thin `publicProcedure` / `protectedProcedure` handlers; mounted in
     `packages/api/src/routers/index.ts`.
   - `<module>.test.ts`: oRPC, service, and ownership tests.
-  Shared non-API logic (e.g. stack-trace parser, diff/patch engine, Git runtime adapters) may
-  become a new `packages/*`. Never put business logic in Hono route handlers or UI components.
+    Shared non-API logic (e.g. stack-trace parser, diff/patch engine, Git runtime adapters) may
+    become a new `packages/*`. Never put business logic in Hono route handlers or UI components.
 - **Database tables:** `packages/db/src/schema/<module>.ts`, exported from `schema/index.ts`;
   relations defined in `packages/db/src/relations.ts`.
 - **Cloudflare resources:** D1, KV, Workflows, Artifacts, Workers AI, Sandbox, crons, etc. are

@@ -8,7 +8,8 @@
     "start": "vp preview",
     "preview": "vp preview",
     "dev:bare": "vp dev",
-    "env:generate": "varlock codegen"
+    "env:generate": "varlock codegen",
+    "test": "vp test"
   },
   "dependencies": {
     "@Juryrigg/api": "workspace:*",
@@ -27,9 +28,11 @@
   },
   "devDependencies": {
     "@Juryrigg/config": "workspace:*",
+    "@solidjs/testing-library": "1.0.0-rc.2",
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "filesystem-routing": "0.5.0",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.5",
     "typescript": "catalog:",
     "vite": "catalog:"

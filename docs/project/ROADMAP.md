@@ -2,16 +2,16 @@
 
 Delivery phases for Juryrigg. Issues are linked as they are created.
 
-| Phase | Theme                                                | Status      |
-| ----- | ---------------------------------------------------- | ----------- |
-| 0     | Repository and architecture setup                    | Complete    |
-| 1     | Foundation & Cloudflare bindings spike               | In progress |
-| 2     | Event ingestion, normalization & deduplication       | Not started |
-| 3     | Durable Workflow, Artifacts inspection & Workers AI  | Not started |
-| 4     | Human-in-the-loop approval (Discord/Slack/Telegram)  | Not started |
-| 5     | Patch application, GitHub PR push & repo teardown    | Not started |
-| 6     | Dashboard UI, service-to-repo mapping & policies     | Not started |
-| 7     | Production readiness, security & free-tier budgets   | Not started |
+| Phase | Theme                                               | Status      |
+| ----- | --------------------------------------------------- | ----------- |
+| 0     | Repository and architecture setup                   | Complete    |
+| 1     | Foundation & Cloudflare bindings spike              | In progress |
+| 2     | Event ingestion, normalization & deduplication      | Not started |
+| 3     | Durable Workflow, Artifacts inspection & Workers AI | Not started |
+| 4     | Human-in-the-loop approval (Discord/Slack/Telegram) | Not started |
+| 5     | Patch application, GitHub PR push & repo teardown   | Not started |
+| 6     | Dashboard UI, service-to-repo mapping & policies    | Not started |
+| 7     | Production readiness, security & free-tier budgets  | Not started |
 
 ## Phase 0 — complete
 

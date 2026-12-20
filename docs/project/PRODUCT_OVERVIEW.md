@@ -24,9 +24,9 @@ messages you with a verified diff for approval before pushing any code.
    changed-files list) using the Cloudflare Artifacts binding (`repo.readFile()`, 0.01 ops/read)
    instead of cloning upfront.
 4. **Verify root cause & generate patch (two-pass Workers AI):**
-   - *Verify:* confirm whether the failure is a real code bug (not a transient network blip or
+   - _Verify:_ confirm whether the failure is a real code bug (not a transient network blip or
      third-party outage).
-   - *Patch:* generate a minimal, targeted unified diff and a plain-English explanation.
+   - _Patch:_ generate a minimal, targeted unified diff and a plain-English explanation.
 5. **Request human approval:** send an interactive alert to Discord, Slack, or Telegram with the
    affected Worker/Pages project or PR link, root-cause summary, and proposed diff. Pause the
    Workflow with `step.waitForEvent()` until Approve or Reject is clicked.
