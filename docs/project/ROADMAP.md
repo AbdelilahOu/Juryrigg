@@ -6,7 +6,7 @@ Delivery phases for Juryrigg. Issues are linked as they are created.
 | ----- | --------------------------------------------------- | ----------- |
 | 0     | Repository and architecture setup                   | Complete    |
 | 1     | Foundation & Cloudflare bindings spike              | Complete    |
-| 2     | Event ingestion, normalization & deduplication      | Not started |
+| 2     | Event ingestion, normalization & deduplication      | In progress |
 | 3     | Durable Workflow, Artifacts inspection & Workers AI | Not started |
 | 4     | Human-in-the-loop approval (Discord/Slack/Telegram) | Not started |
 | 5     | Patch application, GitHub PR push & repo teardown   | Not started |
@@ -31,12 +31,17 @@ Tracking issue: #1
   CSRF/origin checks, `evlog` redaction, and first-party `sameSite: "lax"` cookies
 - #5 (PR #11) — CI workflow: GitHub Actions running `env:generate`, `check`, `test`, and `build`
 
-## Phase 2 — Event ingestion, normalization & deduplication
+## Phase 2 — Event ingestion, normalization & deduplication (#12)
 
-- Incident & service-to-repo mapping schema in D1 (`packages/db`)
-- Cloudflare Workers Logs / Logpush alert ingestion endpoint + signature verification
-- GitHub App webhook ingestion (`pull_request`, `check_run`, `workflow_run`) + HMAC verification
-- Stack-trace fingerprinting and D1/KV deduplication to prevent alert storms
+Tracking issue: #12
+
+- #13 — Incident & service-to-repo mapping schema and migrations in D1 (`packages/db`)
+- #14 — Event normalization (Cloudflare Logpush & GitHub webhooks), deterministic stack-trace
+  fingerprinting, and dedup coordinator (`packages/api`)
+- #15 — Constant-time webhook signature verification & redacted secret bindings (`apps/server`,
+  `packages/infra`)
+- #16 — `/webhooks/cloudflare` & `/webhooks/github` ingestion endpoints, D1/KV dedup persistence,
+  and owner-scoped `serviceMappings` / `incidents` oRPC routers
 
 ## Phase 3 — Durable Workflow, Artifacts inspection & Workers AI
 
