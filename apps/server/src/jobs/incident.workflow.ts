@@ -17,6 +17,7 @@ import {
   updateIncidentStatus,
 } from "@Juryrigg/api/modules/incidents/incidents.service";
 import { createDb, type Database } from "@Juryrigg/db";
+import type { DiagnosisConfidence } from "@Juryrigg/db/schema/incident-diagnoses";
 import type { IncidentSource } from "@Juryrigg/db/schema/incidents";
 import type { IncidentWorkflowParams, ServerEnv } from "@Juryrigg/infra/alchemy.run";
 import {
@@ -31,6 +32,12 @@ import { z } from "zod";
 
 import { createWorkersAiAdapter } from "../adapters/ai";
 import { createArtifactsReaderAdapter } from "../adapters/artifacts";
+import {
+  createCloudflareClefTriageAdapter,
+  DEFAULT_PATCHABLE_THRESHOLD,
+  type ClefTriagePort,
+  type ClefTriageResult,
+} from "../adapters/clef";
 import { initServerLogger } from "../http/middleware/logging";
 
 export type { IncidentWorkflowParams } from "@Juryrigg/infra/alchemy.run";
@@ -74,6 +81,8 @@ export interface IncidentWorkflowDeps {
   db: Database;
   artifacts: ArtifactsReaderPort;
   ai: WorkersAiPort;
+  clefTriage?: ClefTriagePort;
+  patchableThreshold?: number;
   workflowInstanceId: string;
   model?: string;
   inspectLimits?: InspectCodeLimitsInput;
@@ -89,6 +98,7 @@ export interface IncidentWorkflowResult {
   filesReadCount: number;
   estimatedOps: number;
   decision?: "approved" | "rejected";
+  triage?: ClefTriageResult;
 }
 
 interface LoadedIncidentContext {
@@ -139,11 +149,45 @@ function resolveRepoTarget(
   return { owner, repo, ref };
 }
 
+function mapProbabilityToConfidence(probability: number): DiagnosisConfidence {
+  if (probability >= 0.8) {
+    return "high";
+  }
+  if (probability >= 0.5) {
+    return "medium";
+  }
+  return "low";
+}
+
+function buildClefDismissalReasoning(triage: ClefTriageResult, patchableThreshold: number): string {
+  const categoryProb = triage.categoryProbabilities[triage.errorCategory];
+  const baseDetails = `category=${triage.errorCategory} (p=${categoryProb.toFixed(2)}, confidence=${triage.categoryConfidence.toFixed(2)}), is_patchable_in_code=${triage.isPatchableInCode.toFixed(2)} (threshold=${patchableThreshold.toFixed(2)}), severity=${triage.severityLevel} (score=${triage.severityScore.toFixed(2)})`;
+
+  if (triage.errorCategory === "setup_or_config") {
+    return `Clef 2 triage classified incident as a setup or configuration issue (${baseDetails}). Dismissed from automated code patching to avoid generating a bogus diff.`;
+  }
+  if (triage.errorCategory === "transient_external") {
+    return `Clef 2 triage classified incident as a transient external failure (${baseDetails}). Dismissed without inspecting source files or running generative diagnosis.`;
+  }
+  if (triage.errorCategory === "not_actionable") {
+    return `Clef 2 triage classified incident as not actionable (${baseDetails}). Dismissed without inspecting source files or running generative diagnosis.`;
+  }
+  return `Clef 2 triage classified incident as code_bug below patchable threshold (${baseDetails}). Dismissed from automated code patching.`;
+}
+
+function resolveClefDismissalConfidence(triage: ClefTriageResult): DiagnosisConfidence {
+  const probability =
+    triage.errorCategory === "code_bug"
+      ? 1 - triage.isPatchableInCode
+      : triage.categoryProbabilities[triage.errorCategory];
+  return mapProbabilityToConfidence(probability);
+}
+
 /**
  * Pure, testable orchestration runner for `IncidentWorkflow`.
  * Executes all durable steps via the supplied `step` interface and injectable
- * dependencies (`db`, `artifacts`, `ai`) so workflow logic can be unit-tested
- * without remote Cloudflare bindings (ADR-007).
+ * dependencies (`db`, `artifacts`, `ai`, `clefTriage`) so workflow logic can be
+ * unit-tested without remote Cloudflare bindings (ADR-007, ADR-009).
  */
 export async function runIncidentWorkflowSteps(
   params: IncidentWorkflowParams,
@@ -151,6 +195,7 @@ export async function runIncidentWorkflowSteps(
   deps: IncidentWorkflowDeps,
 ): Promise<IncidentWorkflowResult> {
   const now = deps.now ?? (() => new Date());
+  const patchableThreshold = deps.patchableThreshold ?? DEFAULT_PATCHABLE_THRESHOLD;
 
   const loaded = await step.do<LoadedIncidentContext>("load-incident", async () => {
     const started = await startIncidentDiagnosis(
@@ -193,6 +238,100 @@ export async function runIncidentWorkflowSteps(
     serviceName: loaded.serviceName,
     hasRepo: loaded.repo !== null,
   });
+
+  let triage: ClefTriageResult | undefined;
+  if (deps.clefTriage) {
+    const clefTriage = deps.clefTriage;
+    triage = await step.do<ClefTriageResult>("clef-triage", async () => {
+      return clefTriage.triageIncident({
+        title: loaded.title,
+        errorMessage: loaded.errorMessage,
+        stackTrace: loaded.stackTrace,
+        source: loaded.source,
+        serviceName: loaded.serviceName,
+        prNumber: loaded.prNumber,
+        hasRepo: loaded.repo !== null,
+      });
+    });
+
+    const shouldProceed =
+      triage.errorCategory === "code_bug" && triage.isPatchableInCode >= patchableThreshold;
+
+    log.info({
+      workflow: "IncidentWorkflow",
+      step: "clef-triage",
+      incidentId: loaded.incidentId,
+      workflowInstanceId: deps.workflowInstanceId,
+      model: triage.model,
+      errorCategory: triage.errorCategory,
+      isPatchableInCode: triage.isPatchableInCode,
+      severityLevel: triage.severityLevel,
+      severityScore: triage.severityScore,
+      patchableThreshold,
+      shouldProceed,
+    });
+
+    if (!shouldProceed) {
+      const triageResult = triage;
+      const confidence = resolveClefDismissalConfidence(triageResult);
+      const reasoning = buildClefDismissalReasoning(triageResult, patchableThreshold);
+
+      const { diagnosisId } = await step.do<{ diagnosisId: string }>(
+        "persist-diagnosis",
+        async () => {
+          const created = await persistIncidentDiagnosis(deps.db, {
+            id: deps.generateId?.(),
+            incidentId: loaded.incidentId,
+            isCodeBug: false,
+            confidence,
+            reasoning,
+            summary: null,
+            unifiedDiff: null,
+            affectedFiles: [],
+            filesReadCount: 0,
+            model: triageResult.model,
+            now: now(),
+          });
+
+          return { diagnosisId: created.id };
+        },
+      );
+
+      log.info({
+        workflow: "IncidentWorkflow",
+        step: "persist-diagnosis",
+        incidentId: loaded.incidentId,
+        workflowInstanceId: deps.workflowInstanceId,
+        diagnosisId,
+        isCodeBug: false,
+        confidence,
+        model: triageResult.model,
+      });
+
+      await step.do<{ status: "dismissed" }>("mark-dismissed", async () => {
+        await updateIncidentStatus(deps.db, loaded.incidentId, "dismissed", now());
+        return { status: "dismissed" };
+      });
+
+      log.info({
+        workflow: "IncidentWorkflow",
+        step: "mark-dismissed",
+        incidentId: loaded.incidentId,
+        workflowInstanceId: deps.workflowInstanceId,
+        status: "dismissed",
+      });
+
+      return {
+        incidentId: loaded.incidentId,
+        diagnosisId,
+        isCodeBug: false,
+        status: "dismissed",
+        filesReadCount: 0,
+        estimatedOps: 0,
+        triage: triageResult,
+      };
+    }
+  }
 
   const inspection = await step.do<InspectIncidentCodeResult>("inspect-code", async () => {
     if (!loaded.repo) {
@@ -294,6 +433,7 @@ export async function runIncidentWorkflowSteps(
       status: "dismissed",
       filesReadCount: inspection.filesReadCount,
       estimatedOps: inspection.estimatedOps,
+      ...(triage ? { triage } : {}),
     };
   }
 
@@ -341,6 +481,7 @@ export async function runIncidentWorkflowSteps(
     filesReadCount: inspection.filesReadCount,
     estimatedOps: inspection.estimatedOps,
     decision,
+    ...(triage ? { triage } : {}),
   };
 }
 
@@ -357,11 +498,13 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
     const db = createDb(this.env);
     const artifacts = createArtifactsReaderAdapter(this.env.ARTIFACTS);
     const ai = createWorkersAiAdapter(this.env.AI);
+    const clefTriage = createCloudflareClefTriageAdapter(this.env.AI);
 
     return runIncidentWorkflowSteps(event.payload, step, {
       db,
       artifacts,
       ai,
+      clefTriage,
       workflowInstanceId: event.instanceId,
     });
   }

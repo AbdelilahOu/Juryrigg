@@ -25,6 +25,7 @@ import {
   createArtifactsReaderAdapter,
   type ArtifactsReadOnlyBinding,
 } from "../adapters/artifacts";
+import { CLEF_MODEL_ID, createInMemoryClefTriageFake } from "../adapters/clef";
 import { initServerLogger } from "../http/middleware/logging";
 import {
   HUMAN_APPROVAL_EVENT_TYPE,
@@ -340,6 +341,198 @@ describe("IncidentWorkflow", () => {
         workflowInstanceId: "wf-missing-1",
       }),
     ).rejects.toThrowError(IncidentWorkflowError);
+  });
+
+  it.each(["setup_or_config", "transient_external", "not_actionable"] as const)(
+    "short-circuits on Clef 2 %s before Artifacts readFile and generative Workers AI",
+    async (errorCategory) => {
+      const { userId, incidentId } = await seedIncident();
+      const artifacts = createInMemoryArtifactsReader({
+        "acme/checkout@main": {
+          "src/checkout.ts":
+            "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+        },
+      });
+      const fakeAi = createFakeWorkersAi([]);
+      const fakeClef = createInMemoryClefTriageFake({
+        errorCategory,
+        isPatchableInCode: 0.12,
+        severityScore: 1.8,
+      });
+      const fakeStep = createFakeWorkflowStep();
+
+      const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+        db: testDb.db,
+        artifacts,
+        ai: fakeAi.port,
+        clefTriage: fakeClef,
+        workflowInstanceId: `wf-clef-${errorCategory}`,
+      });
+
+      expect(result).toMatchObject({
+        incidentId,
+        diagnosisId: expect.any(String),
+        isCodeBug: false,
+        status: "dismissed",
+        filesReadCount: 0,
+        estimatedOps: 0,
+        triage: {
+          model: CLEF_MODEL_ID,
+          errorCategory,
+          isPatchableInCode: 0.12,
+        },
+      });
+
+      expect(fakeStep.executedSteps).toEqual([
+        "load-incident",
+        "clef-triage",
+        "persist-diagnosis",
+        "mark-dismissed",
+      ]);
+      expect(fakeClef.calls).toHaveLength(1);
+      expect(artifacts.calls).toHaveLength(0);
+      expect(fakeAi.calls).toHaveLength(0);
+      expect(fakeStep.waitCalls).toHaveLength(0);
+
+      const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+      expect(updatedIncident.status).toBe("dismissed");
+
+      const diagnoses = await listIncidentDiagnoses(testDb.db, incidentId);
+      expect(diagnoses).toHaveLength(1);
+      expect(diagnoses[0]?.model).toBe(CLEF_MODEL_ID);
+      expect(diagnoses[0]?.isCodeBug).toBe(false);
+      expect(diagnoses[0]?.filesReadCount).toBe(0);
+      expect(diagnoses[0]?.confidence).toBe("high");
+      expect(diagnoses[0]?.summary).toBeNull();
+      expect(diagnoses[0]?.unifiedDiff).toBeNull();
+      expect(diagnoses[0]?.reasoning).toContain(errorCategory);
+      expect(diagnoses[0]?.reasoning).toContain("High");
+      expect(diagnoses[0]?.reasoning).toContain("is_patchable_in_code=0.12");
+    },
+  );
+
+  it("short-circuits when Clef 2 classifies code_bug below patchableThreshold", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([]);
+    const fakeClef = createInMemoryClefTriageFake({
+      errorCategory: "code_bug",
+      isPatchableInCode: 0.35,
+      severityScore: 2.2,
+    });
+    const fakeStep = createFakeWorkflowStep();
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      clefTriage: fakeClef,
+      patchableThreshold: 0.5,
+      workflowInstanceId: "wf-clef-low-prob",
+    });
+
+    expect(result.status).toBe("dismissed");
+    expect(result.isCodeBug).toBe(false);
+    expect(result.filesReadCount).toBe(0);
+    expect(result.estimatedOps).toBe(0);
+    expect(artifacts.calls).toHaveLength(0);
+    expect(fakeAi.calls).toHaveLength(0);
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "clef-triage",
+      "persist-diagnosis",
+      "mark-dismissed",
+    ]);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("dismissed");
+
+    const diagnoses = await listIncidentDiagnoses(testDb.db, incidentId);
+    expect(diagnoses).toHaveLength(1);
+    expect(diagnoses[0]?.model).toBe(CLEF_MODEL_ID);
+    expect(diagnoses[0]?.filesReadCount).toBe(0);
+    expect(diagnoses[0]?.confidence).toBe("medium");
+    expect(diagnoses[0]?.reasoning).toContain("code_bug");
+    expect(diagnoses[0]?.reasoning).toContain("0.35");
+  });
+
+  it("proceeds to Artifacts and Workers AI Pass 1/Pass 2 when Clef 2 confirms a patchable code_bug", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeClef = createInMemoryClefTriageFake({
+      errorCategory: "code_bug",
+      isPatchableInCode: 0.91,
+      severityScore: 2.6,
+    });
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return {
+          decision: "approved",
+          decidedBy: "test-user-owner",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      clefTriage: fakeClef,
+      workflowInstanceId: "wf-clef-proceed",
+    });
+
+    expect(result).toMatchObject({
+      incidentId,
+      isCodeBug: true,
+      status: "approved",
+      filesReadCount: 1,
+      estimatedOps: 0.01,
+      decision: "approved",
+      triage: {
+        model: CLEF_MODEL_ID,
+        errorCategory: "code_bug",
+        isPatchableInCode: 0.91,
+        severityLevel: "Critical",
+      },
+    });
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "clef-triage",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-awaiting-approval",
+      "record-approval-decision",
+    ]);
+    expect(fakeClef.calls).toHaveLength(1);
+    expect(artifacts.calls).toHaveLength(1);
+    expect(fakeAi.calls).toHaveLength(2);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("approved");
   });
 });
 
