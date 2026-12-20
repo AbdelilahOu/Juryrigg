@@ -19,6 +19,11 @@ export const incidentWorkflow = Cloudflare.Workflow<IncidentWorkflowParams>("Inc
   className: "IncidentWorkflow",
 });
 
+export const email = Cloudflare.Email.SendEmail("EMAIL", {
+  destinationAddress: "abdelilah4dev@gmail.com",
+  allowedSenderAddresses: ["contact@ar7al.dev"],
+});
+
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
   compatibility: {
@@ -28,6 +33,7 @@ export const server = Cloudflare.Worker("server", {
     DB: db,
     DEDUP_KV: dedupKv,
     INCIDENT_WORKFLOW: incidentWorkflow,
+    EMAIL: email,
     CORS_ORIGIN: Config.String("CORS_ORIGIN"),
     BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
     BETTER_AUTH_URL: Cloudflare.Worker.URL,
@@ -36,6 +42,15 @@ export const server = Cloudflare.Worker("server", {
     ),
     CF_LOGPUSH_SECRET: Config.Redacted("CF_LOGPUSH_SECRET").pipe(
       Config.withDefault(Redacted.make("")),
+    ),
+    APPROVAL_TOKEN_SECRET: Config.Redacted("APPROVAL_TOKEN_SECRET").pipe(
+      Config.withDefault(Redacted.make("")),
+    ),
+    APPROVAL_FROM_EMAIL: Config.String("APPROVAL_FROM_EMAIL").pipe(
+      Config.withDefault("contact@ar7al.dev"),
+    ),
+    APPROVAL_TO_EMAIL: Config.String("APPROVAL_TO_EMAIL").pipe(
+      Config.withDefault("abdelilah4dev@gmail.com"),
     ),
   },
   dev: {
