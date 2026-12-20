@@ -3,7 +3,7 @@ import type { MiddlewareHandler } from "hono";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-export const DEFAULT_CSRF_EXEMPT_PREFIXES = ["/webhooks"] as const;
+export const DEFAULT_CSRF_EXEMPT_PREFIXES = ["/webhooks", "/approvals"] as const;
 
 export type CsrfGuardOptions = {
   trustedOrigins: readonly string[];

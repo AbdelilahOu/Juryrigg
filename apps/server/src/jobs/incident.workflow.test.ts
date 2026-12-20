@@ -1,3 +1,7 @@
+import {
+  createInMemoryApprovalEmailPort,
+  verifyApprovalToken,
+} from "@Juryrigg/api/modules/approvals/index";
 import { createInMemoryArtifactsReader } from "@Juryrigg/api/modules/artifacts/index";
 import { createFakeWorkersAi } from "@Juryrigg/api/modules/diagnosis/index";
 import {
@@ -33,6 +37,7 @@ import {
   HUMAN_APPROVAL_TIMEOUT,
   IncidentWorkflowError,
   runIncidentWorkflowSteps,
+  SEND_APPROVAL_EMAIL_STEP_NAME,
   type HumanApprovalEventPayload,
   type IncidentWorkflowStep,
 } from "./incident.workflow";
@@ -533,6 +538,159 @@ describe("IncidentWorkflow", () => {
 
     const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
     expect(updatedIncident.status).toBe("approved");
+  });
+
+  it("dispatches an approval email with distinct signed approve and reject links right before waitForEvent", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeClef = createInMemoryClefTriageFake({
+      errorCategory: "code_bug",
+      isPatchableInCode: 0.92,
+      severityScore: 2.3,
+    });
+    const fakeEmail = createInMemoryApprovalEmailPort();
+    const tokenSecret = "test-workflow-approval-secret-0123456789";
+    const fixedNow = new Date("2026-06-01T12:00:00Z");
+
+    let emailCountAtPause = 0;
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        emailCountAtPause = fakeEmail.sent.length;
+        return {
+          decision: "approved",
+          actor: "email-approval",
+          reason: "Confirmed from email link",
+        };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      clefTriage: fakeClef,
+      approvalEmail: fakeEmail,
+      approvalConfig: {
+        from: "alerts@example.test",
+        to: "oncall@example.test",
+        baseUrl: "https://server.example.test/",
+        tokenSecret,
+        tokenTtlSeconds: 7200,
+      },
+      workflowInstanceId: "wf-email-dispatch-1",
+      now: () => fixedNow,
+    });
+
+    expect(result.status).toBe("approved");
+    expect(emailCountAtPause).toBe(1);
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "clef-triage",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-awaiting-approval",
+      SEND_APPROVAL_EMAIL_STEP_NAME,
+      "record-approval-decision",
+    ]);
+
+    expect(fakeEmail.sent).toHaveLength(1);
+    const sentMessage = fakeEmail.sent[0]!;
+    expect(sentMessage.from).toBe("alerts@example.test");
+    expect(sentMessage.to).toBe("oncall@example.test");
+    expect(sentMessage.subject).toContain("checkout-worker");
+    expect(sentMessage.text).toContain("Approve Fix:");
+    expect(sentMessage.text).toContain("Reject:");
+    expect(sentMessage.html).toContain("Approve Fix");
+    expect(sentMessage.html).toContain("Reject");
+
+    const approveMatch = sentMessage.text.match(
+      /Approve Fix:\s+(https:\/\/server\.example\.test\/approvals\/([^\s]+))/,
+    );
+    const rejectMatch = sentMessage.text.match(
+      /Reject:\s+(https:\/\/server\.example\.test\/approvals\/([^\s]+))/,
+    );
+    expect(approveMatch?.[2]).toBeTruthy();
+    expect(rejectMatch?.[2]).toBeTruthy();
+
+    const approveToken = decodeURIComponent(approveMatch![2]!);
+    const rejectToken = decodeURIComponent(rejectMatch![2]!);
+    expect(approveToken).not.toBe(rejectToken);
+
+    const verifiedApprove = await verifyApprovalToken(
+      approveToken,
+      tokenSecret,
+      fixedNow.getTime(),
+    );
+    const verifiedReject = await verifyApprovalToken(rejectToken, tokenSecret, fixedNow.getTime());
+    expect(verifiedApprove.ok).toBe(true);
+    expect(verifiedReject.ok).toBe(true);
+
+    if (verifiedApprove.ok && verifiedReject.ok) {
+      expect(verifiedApprove.payload.action).toBe("approve");
+      expect(verifiedReject.payload.action).toBe("reject");
+      expect(verifiedApprove.payload.incidentId).toBe(incidentId);
+      expect(verifiedReject.payload.incidentId).toBe(incidentId);
+      expect(verifiedApprove.payload.diagnosisId).toBe(result.diagnosisId);
+      expect(verifiedReject.payload.diagnosisId).toBe(result.diagnosisId);
+      expect(verifiedApprove.payload.workflowInstanceId).toBe("wf-email-dispatch-1");
+      expect(verifiedReject.payload.workflowInstanceId).toBe("wf-email-dispatch-1");
+      expect(verifiedApprove.payload.nonce).not.toBe(verifiedReject.payload.nonce);
+      expect(verifiedApprove.payload.exp).toBe(Math.floor(fixedNow.getTime() / 1000) + 7200);
+    }
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("approved");
+  });
+
+  it("does not send an approval email when the incident is dismissed", async () => {
+    const { incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader();
+    const fakeAi = createFakeWorkersAi([]);
+    const fakeClef = createInMemoryClefTriageFake({
+      errorCategory: "transient_external",
+      isPatchableInCode: 0.05,
+      severityScore: 1.0,
+    });
+    const fakeEmail = createInMemoryApprovalEmailPort();
+    const fakeStep = createFakeWorkflowStep();
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      clefTriage: fakeClef,
+      approvalEmail: fakeEmail,
+      approvalConfig: {
+        from: "alerts@example.test",
+        to: "oncall@example.test",
+        baseUrl: "https://server.example.test",
+        tokenSecret: "test-workflow-approval-secret-0123456789",
+      },
+      workflowInstanceId: "wf-email-dismissed-1",
+    });
+
+    expect(result.status).toBe("dismissed");
+    expect(fakeEmail.sent).toHaveLength(0);
+    expect(fakeStep.executedSteps).not.toContain(SEND_APPROVAL_EMAIL_STEP_NAME);
   });
 });
 

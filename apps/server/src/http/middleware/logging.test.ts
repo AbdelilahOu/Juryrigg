@@ -40,4 +40,18 @@ describe("EVLOG_REDACT_CONFIG", () => {
     expect(serialized).not.toContain("github_pat_1234567890abcdef1234567890abcdef");
     expect(serialized).not.toContain("0123456789abcdef0123456789abcdef");
   });
+
+  it("redacts signed approval tokens in request paths", () => {
+    initServerLogger();
+    const fakeSignedToken =
+      "eyJpbmNpZGVudElkIjoiaW5jLTEifQ.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
+    const logger = createRequestLogger({
+      method: "POST",
+      path: `/approvals/${fakeSignedToken}`,
+    });
+    const emitted = logger.emit();
+    const serialized = JSON.stringify(emitted);
+    expect(serialized).not.toContain(fakeSignedToken);
+    expect(serialized).not.toContain("eyJpbmNpZGVudElkIjoiaW5jLTEifQ");
+  });
 });
