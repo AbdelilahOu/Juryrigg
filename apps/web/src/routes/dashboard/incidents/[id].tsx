@@ -1,3 +1,4 @@
+import { Title } from "@solidjs/meta";
 import { useParams } from "@solidjs/router";
 import type { JSX } from "@solidjs/web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
@@ -34,44 +35,47 @@ export default function IncidentDetailRoute(): JSX.Element {
   );
 
   return (
-    <DashboardShell
-      currentPath={`/dashboard/incidents/${params.id}`}
-      title="Incident Detail"
-      subtitle="Inspect workflow progress, AI diagnosis, Artifacts usage, and proposed patches."
-    >
-      <Show
-        when={!detailQuery.isPending}
-        fallback={
-          <Card>
-            <p role="status" class="py-10 text-center text-sm text-neutral-400">
-              Loading incident details...
-            </p>
-          </Card>
-        }
+    <>
+      <Title>Incident Detail · Juryrigg</Title>
+      <DashboardShell
+        currentPath={`/dashboard/incidents/${params.id}`}
+        title="Incident Detail"
+        subtitle="Inspect workflow progress, AI diagnosis, Artifacts usage, and proposed patches."
       >
         <Show
-          when={!detailQuery.isError}
+          when={!detailQuery.isPending}
           fallback={
             <Card>
-              <p
-                role="alert"
-                class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
-              >
-                {detailQuery.error?.message ?? "Failed to load incident."}
+              <p role="status" class="py-10 text-center text-sm text-neutral-400">
+                Loading incident details...
               </p>
             </Card>
           }
         >
-          <IncidentDetail
-            incident={detailQuery.data.incident}
-            diagnoses={detailQuery.data.diagnoses}
-            isDismissing={dismissMutation.isPending}
-            onDismiss={async () => {
-              await dismissMutation.mutate({ id: params.id });
-            }}
-          />
+          <Show
+            when={!detailQuery.isError}
+            fallback={
+              <Card>
+                <p
+                  role="alert"
+                  class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+                >
+                  {detailQuery.error?.message ?? "Failed to load incident."}
+                </p>
+              </Card>
+            }
+          >
+            <IncidentDetail
+              incident={detailQuery.data.incident}
+              diagnoses={detailQuery.data.diagnoses}
+              isDismissing={dismissMutation.isPending}
+              onDismiss={async () => {
+                await dismissMutation.mutate({ id: params.id });
+              }}
+            />
+          </Show>
         </Show>
-      </Show>
-    </DashboardShell>
+      </DashboardShell>
+    </>
   );
 }
