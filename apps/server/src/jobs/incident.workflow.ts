@@ -55,7 +55,7 @@ import {
 } from "../adapters/clef";
 import { createCloudflareEmailAdapter } from "../adapters/email";
 import { createIsomorphicGitRuntime } from "../adapters/git-runtime";
-import { createGitHubAdapter } from "../adapters/github";
+import { createGitHubAdapter, type GitHubCheckLogsPort } from "../adapters/github";
 import { initServerLogger } from "../http/middleware/logging";
 
 export type { IncidentWorkflowParams } from "@Juryrigg/infra/alchemy.run";
@@ -121,6 +121,7 @@ export interface IncidentWorkflowDeps {
   artifacts: ArtifactsReaderPort;
   ai: WorkersAiPort;
   clefTriage?: ClefTriagePort;
+  githubCheckLogs?: GitHubCheckLogsPort;
   patchableThreshold?: number;
   approvalEmail?: ApprovalEmailPort;
   approvalConfig?: IncidentWorkflowApprovalConfig;
@@ -279,6 +280,28 @@ export async function runIncidentWorkflowSteps(
       started.serviceMapping?.serviceName ??
       (repo ? `${repo.owner}/${repo.repo}` : "unknown-service");
 
+    let stackTrace = started.incident.stackTrace;
+    if (
+      started.incident.source === "github_webhook" &&
+      !stackTrace &&
+      started.incident.commitSha &&
+      repo &&
+      deps.githubCheckLogs
+    ) {
+      try {
+        const fetchedLogs = await deps.githubCheckLogs.fetchFailedCheckLogs({
+          owner: repo.owner,
+          repo: repo.repo,
+          commitSha: started.incident.commitSha,
+        });
+        if (fetchedLogs) {
+          stackTrace = fetchedLogs;
+        }
+      } catch {
+        // Fail soft: workflow continues without enriched check logs
+      }
+    }
+
     return {
       incidentId: started.incident.id,
       source: started.incident.source,
@@ -286,7 +309,7 @@ export async function runIncidentWorkflowSteps(
       commitSha: started.incident.commitSha,
       title: started.incident.title,
       errorMessage: started.incident.errorMessage,
-      stackTrace: started.incident.stackTrace,
+      stackTrace,
       serviceName,
       repo,
       defaultBranch,
@@ -850,6 +873,7 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
     });
     const ai = createWorkersAiAdapter(this.env.AI);
     const clefTriage = createCloudflareClefTriageAdapter(this.env.AI);
+    const githubCheckLogs = createGitHubAdapter({ token: this.env.GITHUB_TOKEN });
     const approvalEmail = createCloudflareEmailAdapter(this.env.EMAIL);
     const approvalConfig =
       this.env.APPROVAL_TOKEN_SECRET &&
@@ -870,6 +894,7 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
       artifacts,
       ai,
       clefTriage,
+      githubCheckLogs,
       approvalEmail,
       approvalConfig,
       patching,

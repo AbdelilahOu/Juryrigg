@@ -280,4 +280,141 @@ describe("Cloudflare Artifacts reader adapter", () => {
       await adapter.readFile({ owner: "acme", repo: "missing", ref: "main" }, "src/index.ts"),
     ).toBeNull();
   });
+
+  it("falls back to GitHub Contents raw API when repo.readFile returns null for a PR commit and never logs tokens", async () => {
+    const secretToken = "ghp_pr_branch_fallback_secret_123456";
+    const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(log, "error").mockImplementation(() => {});
+    let disposed = false;
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+
+    const binding: ArtifactsReadOnlyBinding = {
+      async get() {
+        return {
+          async readFile() {
+            return null;
+          },
+          [Symbol.dispose]() {
+            disposed = true;
+          },
+        };
+      },
+    };
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      fetchCalls.push({ url: String(input), init });
+      return new Response("export const fromPrBranch = true;\n", { status: 200 });
+    };
+
+    const adapter = createArtifactsReaderAdapter(binding, {
+      githubToken: secretToken,
+      fetchImpl: fetchMock,
+    });
+
+    const content = await adapter.readFile(
+      { owner: "acme", repo: "checkout", ref: "pr-branch-sha-999" },
+      "apps/server/src/index.ts",
+    );
+
+    expect(content).toBe("export const fromPrBranch = true;\n");
+    expect(disposed).toBe(true);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe(
+      "https://api.github.com/repos/acme/checkout/contents/apps/server/src/index.ts?ref=pr-branch-sha-999",
+    );
+    expect(fetchCalls[0]?.init?.method).toBe("GET");
+    expect(fetchCalls[0]?.init?.headers).toEqual({
+      Authorization: `Bearer ${secretToken}`,
+      Accept: "application/vnd.github.raw+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Juryrigg",
+    });
+
+    const allLogPayloads = JSON.stringify([...infoSpy.mock.calls, ...errorSpy.mock.calls]);
+    expect(allLogPayloads).not.toContain(secretToken);
+  });
+
+  it("falls back to GitHub Contents raw API when repo.readFile throws NOT_FOUND", async () => {
+    const secretToken = "ghp_pr_branch_not_found_secret_654321";
+    const fetchCalls: string[] = [];
+
+    const binding: ArtifactsReadOnlyBinding = {
+      async get() {
+        return {
+          async readFile() {
+            throw createArtifactsError("NOT_FOUND", "Ref not found in mirror");
+          },
+        };
+      },
+    };
+
+    const adapter = createArtifactsReaderAdapter(binding, {
+      githubToken: secretToken,
+      fetchImpl: async (input) => {
+        fetchCalls.push(String(input));
+        return new Response("export const recovered = 1;", { status: 200 });
+      },
+    });
+
+    const content = await adapter.readFile(
+      { owner: "acme", repo: "checkout", ref: "feat/pr-ref" },
+      "src/handler.ts",
+    );
+
+    expect(content).toBe("export const recovered = 1;");
+    expect(fetchCalls).toEqual([
+      "https://api.github.com/repos/acme/checkout/contents/src/handler.ts?ref=feat%2Fpr-ref",
+    ]);
+  });
+
+  it("fails soft on GitHub Contents API 404 or network error and skips fallback when githubToken is absent", async () => {
+    let fetchCalled = false;
+    const binding: ArtifactsReadOnlyBinding = {
+      async get() {
+        return {
+          async readFile() {
+            return null;
+          },
+        };
+      },
+    };
+
+    const noTokenAdapter = createArtifactsReaderAdapter(binding, {
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return new Response("should not be called", { status: 200 });
+      },
+    });
+    expect(
+      await noTokenAdapter.readFile(
+        { owner: "acme", repo: "checkout", ref: "pr-sha" },
+        "src/missing.ts",
+      ),
+    ).toBeNull();
+    expect(fetchCalled).toBe(false);
+
+    const notFoundFallbackAdapter = createArtifactsReaderAdapter(binding, {
+      githubToken: "ghp_test_404_token",
+      fetchImpl: async () => new Response("Not Found", { status: 404 }),
+    });
+    expect(
+      await notFoundFallbackAdapter.readFile(
+        { owner: "acme", repo: "checkout", ref: "pr-sha" },
+        "src/missing.ts",
+      ),
+    ).toBeNull();
+
+    const networkErrorFallbackAdapter = createArtifactsReaderAdapter(binding, {
+      githubToken: "ghp_test_net_token",
+      fetchImpl: async () => {
+        throw new Error("network down");
+      },
+    });
+    expect(
+      await networkErrorFallbackAdapter.readFile(
+        { owner: "acme", repo: "checkout", ref: "pr-sha" },
+        "src/missing.ts",
+      ),
+    ).toBeNull();
+  });
 });

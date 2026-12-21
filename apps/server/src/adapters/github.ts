@@ -4,6 +4,22 @@ const GITHUB_ACCEPT_HEADER = "application/vnd.github+json";
 const GITHUB_USER_AGENT = "Juryrigg";
 
 const PROTECTED_BRANCH_NAMES = new Set(["main", "master"]);
+const FAILED_CHECK_CONCLUSIONS = new Set(["failure", "timed_out"]);
+const MAX_CHECK_LOG_EXCERPT_CHARS = 8_000;
+const ERROR_WINDOW_CONTEXT_BEFORE = 30;
+const ERROR_WINDOW_CONTEXT_AFTER = 15;
+const ERROR_CLUSTER_MAX_LOOKBACK = 60;
+
+// Matches ANSI CSI and OSC escape sequences without literal control characters in regex literals.
+const ANSI_ESCAPE_REGEX = new RegExp(
+  `${String.fromCharCode(0x1b)}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${String.fromCharCode(0x07)}${String.fromCharCode(0x1b)}]*(?:${String.fromCharCode(0x07)}|${String.fromCharCode(0x1b)}\\\\))`,
+  "g",
+);
+const LEADING_ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?/;
+const ERROR_MARKER_REGEX =
+  /##\[error\]|SyntaxError|TypeError|ReferenceError|Error:|error TS|Process completed with exit code/;
+const POST_CLEANUP_MARKER_REGEX =
+  /^(?:##\[group\])?(?:Post job cleanup\.|Post (?:Run |Checkout\b|Set up |Setup )|Cleaning up orphan processes|Complete job name:)/i;
 
 export type GitHubAdapterErrorCode =
   | "GITHUB_TOKEN_MISSING"
@@ -60,15 +76,97 @@ export interface CommentOnPullRequestResult {
   url: string;
 }
 
+export interface FetchFailedCheckLogsInput {
+  owner: string;
+  repo: string;
+  commitSha: string;
+}
+
+export interface GitHubCheckLogsPort {
+  fetchFailedCheckLogs(input: FetchFailedCheckLogsInput): Promise<string | null>;
+}
+
 export interface GitHubPullRequestPort {
   createPullRequest(input: CreatePullRequestInput): Promise<CreatePullRequestResult>;
   commentOnPullRequest(input: CommentOnPullRequestInput): Promise<CommentOnPullRequestResult>;
 }
 
+export type GitHubAdapter = GitHubPullRequestPort & GitHubCheckLogsPort;
+
 export interface GitHubAdapterOptions {
   token: string | null | undefined;
   apiBaseUrl?: string;
   fetchImpl?: typeof fetch;
+}
+
+/**
+ * Strips ANSI escape sequences and leading GitHub Actions ISO-8601 timestamps
+ * from raw job log text.
+ */
+export function cleanGitHubActionsLog(rawLog: string): string {
+  return rawLog
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(ANSI_ESCAPE_REGEX, "")
+    .split("\n")
+    .map((line) => line.replace(LEADING_ISO_TIMESTAMP_REGEX, ""))
+    .join("\n");
+}
+
+function capExcerptToLimit(text: string, maxChars = MAX_CHECK_LOG_EXCERPT_CHARS): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) {
+    return trimmed;
+  }
+  return trimmed.slice(trimmed.length - maxChars).trimStart();
+}
+
+/**
+ * Extracts the relevant error window from a cleaned GitHub Actions job log.
+ * Avoids slicing the raw tail (which usually contains Post Checkout / orphan
+ * process cleanup boilerplate). Falls back to the last non-cleanup lines if no
+ * known error marker is present.
+ */
+export function extractFailedCheckLogExcerpt(
+  rawLog: string,
+  maxChars = MAX_CHECK_LOG_EXCERPT_CHARS,
+): string | null {
+  const cleaned = cleanGitHubActionsLog(rawLog);
+  if (!cleaned.trim()) {
+    return null;
+  }
+
+  const lines = cleaned.split("\n");
+  const cleanupStartIdx = lines.findIndex((line) => POST_CLEANUP_MARKER_REGEX.test(line.trim()));
+  const effectiveLines = cleanupStartIdx > 0 ? lines.slice(0, cleanupStartIdx) : lines;
+
+  const markerIndices: number[] = [];
+  for (let i = 0; i < effectiveLines.length; i += 1) {
+    if (ERROR_MARKER_REGEX.test(effectiveLines[i] ?? "")) {
+      markerIndices.push(i);
+    }
+  }
+
+  if (markerIndices.length > 0) {
+    const lastMarkerIdx = markerIndices[markerIndices.length - 1]!;
+    let clusterStartIdx = lastMarkerIdx;
+    for (let i = markerIndices.length - 2; i >= 0; i -= 1) {
+      const idx = markerIndices[i]!;
+      if (lastMarkerIdx - idx <= ERROR_CLUSTER_MAX_LOOKBACK) {
+        clusterStartIdx = idx;
+      } else {
+        break;
+      }
+    }
+
+    const startIdx = Math.max(0, clusterStartIdx - ERROR_WINDOW_CONTEXT_BEFORE);
+    const endIdx = Math.min(effectiveLines.length, lastMarkerIdx + ERROR_WINDOW_CONTEXT_AFTER + 1);
+    const excerpt = capExcerptToLimit(effectiveLines.slice(startIdx, endIdx).join("\n"), maxChars);
+    return excerpt || null;
+  }
+
+  const fallback = capExcerptToLimit(effectiveLines.join("\n"), maxChars);
+  return fallback || null;
 }
 
 function normalizeBranchName(branch: string): string {
@@ -139,10 +237,11 @@ async function parseErrorDetail(response: Response, secretToken: string): Promis
 }
 
 /**
- * Web `fetch`-based GitHub REST API client for opening pull requests and posting PR comments.
+ * Web `fetch`-based GitHub REST API client for opening pull requests, posting PR comments,
+ * and fetching failed GitHub Actions check-run logs.
  * Enforces a non-default head branch guard (ADR-006) and never logs tokens.
  */
-export function createGitHubAdapter(options: GitHubAdapterOptions): GitHubPullRequestPort {
+export function createGitHubAdapter(options: GitHubAdapterOptions): GitHubAdapter {
   const token = options.token?.trim() ?? "";
   const apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -285,6 +384,81 @@ export function createGitHubAdapter(options: GitHubAdapterOptions): GitHubPullRe
         htmlUrl: data.html_url,
         url: data.url,
       };
+    },
+
+    async fetchFailedCheckLogs(input: FetchFailedCheckLogsInput): Promise<string | null> {
+      const owner = input.owner.trim();
+      const repo = input.repo.trim();
+      const commitSha = input.commitSha.trim();
+      if (!token || !owner || !repo || !commitSha) {
+        return null;
+      }
+
+      const authHeaders = {
+        Authorization: `Bearer ${token}`,
+        Accept: GITHUB_ACCEPT_HEADER,
+        "X-GitHub-Api-Version": GITHUB_API_VERSION,
+        "User-Agent": GITHUB_USER_AGENT,
+      };
+
+      try {
+        const checkRunsUrl = `${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(commitSha)}/check-runs?status=completed`;
+        const checkRunsResponse = await fetchImpl(checkRunsUrl, {
+          method: "GET",
+          headers: authHeaders,
+        });
+        if (!checkRunsResponse.ok) {
+          return null;
+        }
+
+        const checkRunsData = (await checkRunsResponse.json()) as {
+          check_runs?: Array<{ id?: unknown; conclusion?: unknown }>;
+        };
+        const failedRun = checkRunsData.check_runs?.find(
+          (run) =>
+            typeof run.id === "number" &&
+            typeof run.conclusion === "string" &&
+            FAILED_CHECK_CONCLUSIONS.has(run.conclusion),
+        );
+        if (!failedRun || typeof failedRun.id !== "number") {
+          return null;
+        }
+
+        const jobLogsUrl = `${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/jobs/${failedRun.id}/logs`;
+        const jobLogsResponse = await fetchImpl(jobLogsUrl, {
+          method: "GET",
+          headers: authHeaders,
+          redirect: "manual",
+        });
+
+        let rawLog: string;
+        if (jobLogsResponse.status >= 300 && jobLogsResponse.status < 400) {
+          const location = jobLogsResponse.headers.get("location")?.trim();
+          if (!location) {
+            return null;
+          }
+
+          // Follow the signed blob URL WITHOUT Authorization; Azure Blob rejects GitHub Bearer auth with 400.
+          const blobResponse = await fetchImpl(location, {
+            method: "GET",
+            headers: {
+              "User-Agent": GITHUB_USER_AGENT,
+            },
+          });
+          if (!blobResponse.ok) {
+            return null;
+          }
+          rawLog = await blobResponse.text();
+        } else if (jobLogsResponse.ok) {
+          rawLog = await jobLogsResponse.text();
+        } else {
+          return null;
+        }
+
+        return extractFailedCheckLogExcerpt(rawLog);
+      } catch {
+        return null;
+      }
     },
   };
 }

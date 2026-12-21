@@ -8,7 +8,10 @@ import {
   getIncidentById,
   listIncidentDiagnoses,
 } from "@Juryrigg/api/modules/incidents/incidents.service";
-import { ingestCloudflareWebhook } from "@Juryrigg/api/modules/ingestion/index";
+import {
+  ingestCloudflareWebhook,
+  ingestGitHubWebhook,
+} from "@Juryrigg/api/modules/ingestion/index";
 import {
   createInMemoryArtifactsWorkspace,
   createInMemoryGitHubPrPort,
@@ -1058,6 +1061,144 @@ describe("IncidentWorkflow", () => {
     expect(updatedIncident.patchBranch).toBeNull();
     expect(updatedIncident.patchCommitSha).toBeNull();
     expect(updatedIncident.patchPrUrl).toBeNull();
+  });
+
+  it("enriches github_webhook incidents missing stackTrace with GitHub Actions check logs for Clef 2, Artifacts, and Workers AI", async () => {
+    const mapping = await createServiceMapping(testDb.db, "test-user-owner", {
+      serviceName: "checkout-worker",
+      githubOwner: "acme",
+      githubRepo: "checkout",
+      defaultBranch: "main",
+      enabled: true,
+    });
+
+    const kv = createInMemoryDedupKv();
+    const prCommitSha = "abcdef1234567890abcdef1234567890abcdef12";
+    const ingested = await ingestGitHubWebhook(
+      "check_run",
+      {
+        action: "completed",
+        repository: {
+          id: 12345,
+          name: "checkout",
+          full_name: "acme/checkout",
+          owner: { login: "acme" },
+        },
+        check_run: {
+          id: 777,
+          name: "build",
+          status: "completed",
+          conclusion: "failure",
+          head_sha: prCommitSha,
+          completed_at: "2026-12-21T20:10:00Z",
+          output: {
+            title: "Build failed",
+            summary: 'Check run "build" ended with failure',
+          },
+          pull_requests: [{ number: 12 }],
+        },
+      },
+      { db: testDb.db, kv },
+    );
+
+    expect(ingested.accepted).toBe(true);
+    const incidentId = ingested.incidentId!;
+
+    const fetchedLogExcerpt = [
+      "src/checkout.ts:2:16 - error TS2532: Object is possibly 'undefined'.",
+      "##[error]Process completed with exit code 2.",
+    ].join("\n");
+
+    const fetchLogCalls: Array<{ owner: string; repo: string; commitSha: string }> = [];
+    const githubCheckLogs = {
+      async fetchFailedCheckLogs(input: { owner: string; repo: string; commitSha: string }) {
+        fetchLogCalls.push(input);
+        return fetchedLogExcerpt;
+      },
+    };
+
+    const artifacts = createInMemoryArtifactsReader({
+      [`acme/checkout@${prCommitSha}`]: {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const fakeClef = createInMemoryClefTriageFake({
+      errorCategory: "code_bug",
+      isPatchableInCode: 0.94,
+      severityScore: 2.1,
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order is possibly undefined in src/checkout.ts.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Guard against undefined order in calculateTotal.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return { decision: "approved", decidedBy: mapping.userId };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      clefTriage: fakeClef,
+      githubCheckLogs,
+      workflowInstanceId: "wf-gh-logs-enrich-1",
+    });
+
+    expect(fetchLogCalls).toEqual([{ owner: "acme", repo: "checkout", commitSha: prCommitSha }]);
+    expect(fakeClef.calls[0]?.stackTrace).toBe(fetchedLogExcerpt);
+    expect(artifacts.calls).toHaveLength(1);
+    expect(artifacts.calls[0]?.filePath).toBe("src/checkout.ts");
+    expect(artifacts.calls[0]?.repoRef.ref).toBe(prCommitSha);
+    expect(fakeAi.calls[0]?.userPrompt).toContain("error TS2532");
+    expect(result.status).toBe("approved");
+    expect(result.filesReadCount).toBe(1);
+  });
+
+  it("does not call fetchFailedCheckLogs for cloudflare_logpush incidents that already have a stackTrace", async () => {
+    const { incidentId } = await seedIncident();
+    const fetchLogCalls: unknown[] = [];
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) { return order?.total ?? 0; }",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: false,
+        confidence: "high",
+        reasoning: "No defect found.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeStep = createFakeWorkflowStep();
+
+    await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      githubCheckLogs: {
+        async fetchFailedCheckLogs(input) {
+          fetchLogCalls.push(input);
+          return "should not be called";
+        },
+      },
+      workflowInstanceId: "wf-cf-no-gh-logs-1",
+    });
+
+    expect(fetchLogCalls).toHaveLength(0);
   });
 });
 
