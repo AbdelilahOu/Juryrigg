@@ -30,7 +30,7 @@ export const artifacts = Cloudflare.Artifacts.Namespace("repos", {
 
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
-  domain: "juryrigg-api.ar7al.dev",
+  workersDev: false,
   compatibility: {
     flags: ["nodejs_compat"],
   },
@@ -43,7 +43,7 @@ export const server = Cloudflare.Worker("server", {
     ARTIFACTS: artifacts,
     CORS_ORIGIN: Config.String("CORS_ORIGIN"),
     BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
-    BETTER_AUTH_URL: Cloudflare.Worker.URL,
+    BETTER_AUTH_URL: Config.String("CORS_ORIGIN"),
     GITHUB_WEBHOOK_SECRET: Config.Redacted("GITHUB_WEBHOOK_SECRET").pipe(
       Config.withDefault(Redacted.make("")),
     ),
@@ -83,7 +83,7 @@ export default Alchemy.Stack(
         flags: ["nodejs_compat", "global_fetch_strictly_public"],
       },
       env: {
-        VITE_SERVER_URL: serverWorker.url.as<string>(),
+        API: serverWorker,
       },
       dev: {
         port: 3001,
@@ -92,7 +92,6 @@ export default Alchemy.Stack(
 
     return {
       web: webWorker.url,
-      server: serverWorker.url,
     };
   }),
 );

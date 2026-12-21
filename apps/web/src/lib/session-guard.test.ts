@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ServiceFetcher } from "./api-binding";
 import { enforceSsrSessionGuard, isProtectedRoute } from "./session-guard";
 
 describe("isProtectedRoute", () => {
@@ -84,6 +85,46 @@ describe("enforceSsrSessionGuard", () => {
     expect(result).toBeNull();
   });
 
+  it("checks session via Cloudflare Service Binding when available", async () => {
+    let fallbackCalled = false;
+    let capturedUrl = "";
+    let capturedCookie: string | null = null;
+
+    const fakeFetch: typeof fetch = async () => {
+      fallbackCalled = true;
+      return new Response(null, { status: 500 });
+    };
+
+    const fakeBinding: ServiceFetcher = {
+      async fetch(input) {
+        const req = input instanceof Request ? input : new Request(input);
+        capturedUrl = req.url;
+        capturedCookie = req.headers.get("cookie");
+        return new Response(
+          JSON.stringify({
+            session: { id: "test-session-binding" },
+            user: { id: "test-user-binding", email: "user@example.test" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    };
+
+    const request = new Request("https://juryrigg.example.test/dashboard/incidents", {
+      headers: { cookie: "better-auth.session_token=binding-token" },
+    });
+    const result = await enforceSsrSessionGuard(
+      request,
+      { apiBinding: fakeBinding, serverUrl: "http://localhost:3000" },
+      fakeFetch,
+    );
+
+    expect(fallbackCalled).toBe(false);
+    expect(capturedUrl).toBe("https://juryrigg.example.test/api/auth/get-session");
+    expect(capturedCookie).toBe("better-auth.session_token=binding-token");
+    expect(result).toBeNull();
+  });
+
   it("fails closed with 503 when upstream auth server errors", async () => {
     const fakeFetch: typeof fetch = async () => {
       throw new Error("network down");
@@ -93,6 +134,16 @@ describe("enforceSsrSessionGuard", () => {
       headers: { cookie: "better-auth.session_token=valid-token" },
     });
     const result = await enforceSsrSessionGuard(request, "https://api.example.test", fakeFetch);
+
+    expect(result?.status).toBe(503);
+    expect(result?.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("fails closed with 503 when neither Service Binding nor serverUrl is configured", async () => {
+    const request = new Request("https://app.example.test/dashboard", {
+      headers: { cookie: "better-auth.session_token=valid-token" },
+    });
+    const result = await enforceSsrSessionGuard(request, {});
 
     expect(result?.status).toBe(503);
     expect(result?.headers.get("cache-control")).toBe("no-store");

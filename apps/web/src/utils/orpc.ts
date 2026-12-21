@@ -6,12 +6,22 @@ import { getRequestEvent } from "@solidjs/web";
 import { QueryCache, QueryClient } from "@tanstack/solid-query";
 
 import { ENV } from "../env.public";
+import { getApiServiceBinding } from "../lib/api-binding";
 
 const link = new RPCLink({
-  url: () =>
-    typeof window !== "undefined"
-      ? `${window.location.origin}/rpc`
-      : `${ENV.VITE_SERVER_URL.replace(/\/$/, "")}/rpc`,
+  url: () => {
+    if (typeof window !== "undefined") {
+      return `${window.location.origin}/rpc`;
+    }
+    const req = getRequestEvent()?.request;
+    if (req) {
+      return new URL("/rpc", req.url).toString();
+    }
+    if (ENV.VITE_SERVER_URL) {
+      return `${ENV.VITE_SERVER_URL.replace(/\/$/, "")}/rpc`;
+    }
+    return "http://localhost:3000/rpc";
+  },
   headers: () => {
     const req = getRequestEvent()?.request;
     if (!req) {
@@ -25,7 +35,21 @@ const link = new RPCLink({
     headers.origin = req.headers.get("origin") ?? new URL(req.url).origin;
     return headers;
   },
-  fetch(url, options) {
+  async fetch(url, options) {
+    if (typeof window === "undefined") {
+      const apiBinding = await getApiServiceBinding();
+      if (apiBinding) {
+        return apiBinding.fetch(url, options);
+      }
+      if (ENV.VITE_SERVER_URL) {
+        const parsed = new URL(String(url));
+        const fallbackUrl = `${ENV.VITE_SERVER_URL.replace(/\/$/, "")}${parsed.pathname}${parsed.search}`;
+        return fetch(fallbackUrl, {
+          ...options,
+          credentials: "include",
+        });
+      }
+    }
     return fetch(url, {
       ...options,
       credentials: "include",
