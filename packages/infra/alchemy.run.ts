@@ -30,7 +30,7 @@ export const artifacts = Cloudflare.Artifacts.Namespace("repos", {
 
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
-  domain: "api.juryrigg.ar7al.dev",
+  domain: "juryrigg-api.ar7al.dev",
   compatibility: {
     flags: ["nodejs_compat"],
   },
