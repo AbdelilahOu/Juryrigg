@@ -131,19 +131,19 @@ export function parseUnifiedDiff(diff: string): ParsedDiffLine[] {
 }
 
 const LINE_ROW_CLASS: Record<DiffLineType, string> = {
-  header: "bg-neutral-900/90 text-neutral-300 font-semibold border-y border-neutral-800/80",
-  hunk: "bg-indigo-500/10 text-indigo-300 border-y border-indigo-500/20",
+  header: "bg-[#111113] text-zinc-300 font-semibold border-y border-zinc-800",
+  hunk: "bg-sky-500/10 text-sky-300 border-y border-sky-500/20",
   add: "bg-emerald-500/10 text-emerald-200",
   remove: "bg-rose-500/10 text-rose-200",
-  context: "text-neutral-300",
+  context: "text-zinc-300",
 };
 
 const LINE_PREFIX_CLASS: Record<DiffLineType, string> = {
-  header: "text-neutral-500",
-  hunk: "text-indigo-400",
+  header: "text-zinc-500",
+  hunk: "text-sky-400",
   add: "text-emerald-400",
   remove: "text-rose-400",
-  context: "text-neutral-600",
+  context: "text-zinc-600",
 };
 
 export function DiffViewer(props: DiffViewerProps): JSX.Element {
@@ -160,10 +160,10 @@ export function DiffViewer(props: DiffViewerProps): JSX.Element {
 
   return (
     <div
-      class={`overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-950 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] ${props.class ?? ""}`}
+      class={`overflow-hidden rounded-none border border-zinc-800 bg-zinc-950 font-mono ${props.class ?? ""}`}
     >
-      <div class="flex items-center justify-between gap-3 border-b border-neutral-800/80 bg-neutral-900/70 px-4 py-2.5">
-        <span class="font-mono text-xs font-medium text-neutral-200">
+      <div class="flex items-center justify-between gap-3 border-b border-zinc-800 bg-[#111113] px-4 py-2.5">
+        <span class="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
           {props.title ?? "Unified Diff"}
         </span>
         <Show when={lines().length > 0}>
@@ -177,7 +177,9 @@ export function DiffViewer(props: DiffViewerProps): JSX.Element {
       <Show
         when={lines().length > 0}
         fallback={
-          <p class="px-4 py-6 text-center text-sm text-neutral-500">No unified diff available.</p>
+          <p class="px-4 py-6 text-center font-mono text-xs text-zinc-500">
+            No unified diff available.
+          </p>
         }
       >
         <div class="overflow-x-auto">
@@ -188,13 +190,13 @@ export function DiffViewer(props: DiffViewerProps): JSX.Element {
                   <tr data-line-type={line.type} class={LINE_ROW_CLASS[line.type]}>
                     <td
                       aria-hidden="true"
-                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right tabular-nums text-neutral-600"
+                      class="w-10 select-none border-r border-zinc-800 px-2 py-0.5 text-right tabular-nums text-zinc-600"
                     >
                       {line.oldLineNumber ?? ""}
                     </td>
                     <td
                       aria-hidden="true"
-                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right tabular-nums text-neutral-600"
+                      class="w-10 select-none border-r border-zinc-800 px-2 py-0.5 text-right tabular-nums text-zinc-600"
                     >
                       {line.newLineNumber ?? ""}
                     </td>

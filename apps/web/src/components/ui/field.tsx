@@ -35,7 +35,7 @@ export interface FieldLabelProps {
 export function FieldLabel(props: FieldLabelProps): JSX.Element {
   return (
     <UiFieldLabel
-      class={`block text-xs font-medium tracking-tight text-neutral-200 ${props.class ?? ""}`}
+      class={`block font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400 ${props.class ?? ""}`}
     >
       {props.children}
     </UiFieldLabel>
@@ -49,7 +49,9 @@ export interface FieldDescriptionProps {
 
 export function FieldDescription(props: FieldDescriptionProps): JSX.Element {
   return (
-    <UiFieldDescription class={`text-xs leading-relaxed text-neutral-400 ${props.class ?? ""}`}>
+    <UiFieldDescription
+      class={`font-mono text-xs leading-relaxed text-zinc-500 ${props.class ?? ""}`}
+    >
       {props.children}
     </UiFieldDescription>
   );
@@ -86,7 +88,7 @@ export function Input(props: InputProps): JSX.Element {
       required={props.required}
       onValueChange={(value) => props.onValueChange?.(value)}
       onInput={props.onInput}
-      class={`w-full rounded-lg border border-neutral-800 bg-neutral-950/90 px-3 py-2 text-sm text-neutral-100 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] placeholder:text-neutral-600 transition-colors hover:border-neutral-700 focus:border-indigo-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
+      class={`w-full rounded-none border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-[13px] text-zinc-50 placeholder:text-zinc-600 transition-colors hover:border-zinc-700 focus:border-zinc-400 focus:outline-none data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
     />
   );
 }

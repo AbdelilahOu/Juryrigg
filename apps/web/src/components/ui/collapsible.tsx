@@ -36,7 +36,7 @@ export interface CollapsibleTriggerProps {
 export function CollapsibleTrigger(props: CollapsibleTriggerProps): JSX.Element {
   return (
     <UiCollapsibleTrigger
-      class={`group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-800/90 bg-neutral-900/90 px-2.5 py-1.5 text-xs font-medium tracking-tight text-neutral-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] transition-colors hover:border-neutral-700 hover:bg-neutral-800/80 hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${props.class ?? ""}`}
+      class={`group inline-flex cursor-pointer items-center gap-1.5 rounded-none border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-300 transition-colors hover:border-zinc-600 hover:bg-zinc-900 hover:text-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 ${props.class ?? ""}`}
     >
       {props.children}
     </UiCollapsibleTrigger>

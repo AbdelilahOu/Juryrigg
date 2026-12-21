@@ -34,6 +34,9 @@ describe("@ui-sdk/solid UI wrappers", () => {
     ));
 
     const button = getByRole("button", { name: "Save" });
+    expect(button.className).toContain("rounded-none");
+    expect(button.className).toContain("bg-zinc-50");
+    expect(button.className).toContain("text-zinc-950");
     await fireEvent.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);
 

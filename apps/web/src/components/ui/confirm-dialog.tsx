@@ -24,9 +24,9 @@ export interface ConfirmDialogProps {
 
 const TRIGGER_CLASSES = {
   danger:
-    "inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-medium tracking-tight text-rose-300 transition-all duration-150 hover:border-rose-500/45 hover:bg-rose-500/20 hover:text-rose-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400 disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50",
+    "inline-flex h-8 cursor-pointer items-center justify-center rounded-none border border-rose-500/40 bg-rose-500/10 px-3 font-mono text-xs font-semibold tracking-tight text-rose-300 transition-colors duration-150 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400 disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50",
   secondary:
-    "inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900/90 px-3 text-xs font-medium tracking-tight text-neutral-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-all duration-150 hover:border-neutral-700 hover:bg-neutral-800/90 hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50",
+    "inline-flex h-8 cursor-pointer items-center justify-center rounded-none border border-zinc-700 bg-zinc-950 px-3 font-mono text-xs font-semibold tracking-tight text-zinc-100 transition-colors duration-150 hover:border-zinc-500 hover:bg-zinc-900 hover:text-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50",
 };
 
 export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
@@ -41,25 +41,28 @@ export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
       >
         {props.triggerLabel}
       </AlertDialogTrigger>
-      <AlertDialogBackdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0" />
-      <AlertDialogContent class="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-neutral-800/90 bg-neutral-900/95 p-6 text-neutral-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.05)] transition-[opacity,scale] duration-150 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0">
+      <AlertDialogBackdrop class="fixed inset-0 z-40 bg-black/80 transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0" />
+      <AlertDialogContent class="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-none border border-zinc-800 bg-[#111113] p-6 font-mono text-zinc-50 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0">
         <div class="space-y-2">
-          <AlertDialogTitle class="text-base font-semibold tracking-tight text-neutral-100">
+          <div class="text-[11px] uppercase tracking-[0.08em] text-zinc-500">
+            Confirmation Required
+          </div>
+          <AlertDialogTitle class="text-base font-bold tracking-tight text-zinc-50">
             {props.title}
           </AlertDialogTitle>
-          <AlertDialogDescription class="text-sm leading-relaxed text-neutral-400">
+          <AlertDialogDescription class="text-xs leading-relaxed text-zinc-400">
             {props.description}
           </AlertDialogDescription>
         </div>
 
-        <div class="mt-6 flex items-center justify-end gap-2">
-          <AlertDialogClose class="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-neutral-800 bg-neutral-950 px-3.5 text-xs font-medium tracking-tight text-neutral-200 transition-colors hover:border-neutral-700 hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 data-disabled:cursor-not-allowed data-disabled:opacity-50">
+        <div class="mt-6 flex items-center justify-end gap-2 border-t border-zinc-800 pt-4">
+          <AlertDialogClose class="inline-flex h-8 cursor-pointer items-center justify-center rounded-none border border-zinc-700 bg-zinc-950 px-3.5 font-mono text-xs font-semibold tracking-tight text-zinc-200 transition-colors hover:border-zinc-500 hover:bg-zinc-900 hover:text-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 data-disabled:cursor-not-allowed data-disabled:opacity-50">
             {props.cancelLabel ?? "Cancel"}
           </AlertDialogClose>
           <AlertDialogClose
             value="confirm"
             action={() => props.onConfirm()}
-            class="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-rose-400/30 bg-rose-600 px-3.5 text-xs font-medium tracking-tight text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)] transition-colors hover:bg-rose-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400 data-pending:cursor-wait data-pending:opacity-75"
+            class="inline-flex h-8 cursor-pointer items-center justify-center rounded-none border border-rose-500 bg-rose-600 px-3.5 font-mono text-xs font-semibold tracking-tight text-zinc-50 transition-colors hover:bg-rose-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400 data-pending:cursor-wait data-pending:opacity-75"
           >
             {props.confirmLabel ?? "Confirm"}
           </AlertDialogClose>

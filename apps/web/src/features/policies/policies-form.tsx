@@ -59,18 +59,18 @@ function getThresholdLabel(threshold: number): { text: string; badgeClass: strin
   if (threshold < 0.4) {
     return {
       text: "Broad",
-      badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+      badgeClass: "border-amber-500/40 bg-amber-500/10 text-amber-300",
     };
   }
   if (threshold <= 0.75) {
     return {
       text: "Balanced",
-      badgeClass: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+      badgeClass: "border-sky-500/40 bg-sky-500/10 text-sky-300",
     };
   }
   return {
     text: "Strict",
-    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    badgeClass: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
   };
 }
 
@@ -160,21 +160,21 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
   };
 
   return (
-    <form onSubmit={handleSubmit} novalidate class="space-y-6">
+    <form onSubmit={handleSubmit} novalidate class="space-y-6 font-mono">
       <Card
         title="Approval Notifications"
         description="Juryrigg pauses its workflow after proposing a fix and waits for explicit human approval before pushing any branch or opening a PR."
       >
         <div class="space-y-4">
-          <div class="flex items-start justify-between gap-4 rounded-lg border border-neutral-800/90 bg-neutral-950/65 p-4">
+          <div class="flex items-start justify-between gap-4 rounded-none border border-zinc-800 bg-zinc-950 p-4">
             <div class="space-y-1">
               <label
                 for="email-notifications-enabled"
-                class="block text-sm font-medium tracking-tight text-neutral-100"
+                class="block text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-100"
               >
                 Enable Email Notifications
               </label>
-              <p class="text-xs leading-relaxed text-neutral-400">
+              <p class="text-xs leading-relaxed text-zinc-400">
                 Email the root-cause diagnosis, unified diff, and one-time Approve / Reject links as
                 soon as a fix is ready for review.
               </p>
@@ -188,7 +188,7 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                 clearFeedback();
                 setEmailNotificationsEnabled(event.currentTarget.checked);
               }}
-              class="mt-0.5 h-4 w-4 cursor-pointer rounded border-neutral-600 bg-neutral-900 accent-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+              class="mt-0.5 h-4 w-4 cursor-pointer rounded-none border border-zinc-700 bg-zinc-950 accent-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300"
             />
           </div>
 
@@ -222,11 +222,11 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
               <FieldLabel>Clef 2 Patchable Threshold</FieldLabel>
               <div class="flex items-center gap-2">
                 <span
-                  class={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${sensitivityMeta().badgeClass}`}
+                  class={`rounded-none border px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] ${sensitivityMeta().badgeClass}`}
                 >
                   {sensitivityMeta().text}
                 </span>
-                <span class="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs tabular-nums text-indigo-300">
+                <span class="rounded-none border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs tabular-nums text-zinc-50">
                   {numericThreshold().toFixed(2)}
                 </span>
               </div>
@@ -244,9 +244,9 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                     clearFeedback();
                     setPatchableThreshold(event.currentTarget.value);
                   }}
-                  class="w-full cursor-pointer accent-indigo-500"
+                  class="w-full cursor-pointer accent-zinc-50"
                 />
-                <div class="flex items-center justify-between font-mono text-[10px] text-neutral-500">
+                <div class="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.06em] text-zinc-500">
                   <span>0.10 · Catch more</span>
                   <span>0.50 · Balanced</span>
                   <span>0.95 · Strict</span>
@@ -290,7 +290,7 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                 }}
                 class="max-w-36 font-mono tabular-nums"
               />
-              <span class="rounded-md border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 font-mono text-[11px] tabular-nums text-sky-300">
+              <span class="rounded-none border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-mono text-[11px] tabular-nums text-sky-300">
                 Up to ~{estimatedMaxOps()} Artifacts ops / incident
               </span>
             </div>
@@ -307,7 +307,7 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
         {(message) => (
           <p
             role="alert"
-            class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+            class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
           >
             {message()}
           </p>
@@ -318,7 +318,7 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
         {(message) => (
           <p
             role="status"
-            class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300"
+            class="rounded-none border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-300"
           >
             {message()}
           </p>
