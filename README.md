@@ -1,114 +1,53 @@
 # Juryrigg
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines Solid, Hono, ORPC, and more.
+A side project built to experiment with Cloudflare's newer developer platform features in a real end-to-end app — specifically **Cloudflare Artifacts** (Git-compatible versioned storage), **Cloudflare Workflows**, the **Clef 2** decision model (`@cf/cloudflare/clef-2`), **Workers AI**, **Cloudflare Email Service**, **D1/KV**, and private **Service Bindings**.
 
-## Features
+Juryrigg watches connected repositories and services via GitHub webhooks and Cloudflare Logpush, triages incoming failures with Clef 2, inspects source files via Cloudflare Artifacts, drafts a fix with Workers AI, emails you a signed approval link, and only pushes a patch branch / opens a PR after you explicitly approve it.
 
-- **TypeScript** - For type safety and improved developer experience
-- **Solid** - Solid application with file-based routing and SSR
-- **TailwindCSS** - Utility-first CSS for rapid UI development
-- **Hono** - Lightweight, performant server framework
-- **oRPC** - End-to-end type-safe APIs with OpenAPI integration
-- **workers** - Runtime environment
-- **Drizzle** - TypeScript-first ORM
-- **Cloudflare D1** - Database engine
-- **Authentication** - Better-Auth
-- **Vite+** - Unified Vite toolchain, workspace task runner, linting, and formatting
+## How the pipeline works
 
-## Getting Started
+1. **Webhook ingestion & dedup:** GitHub (`check_run`, `workflow_run`, `pull_request`) and Cloudflare Logpush alerts hit `apps/web`, which proxies them to the private `apps/server` Worker over a Cloudflare Service Binding (`API`). Payloads are HMAC-verified, fingerprinted, deduplicated in KV/D1, and matched to a connected project.
+2. **Durable orchestration (Cloudflare Workflows):** Each new incident starts an `IncidentWorkflow` instance. For GitHub Actions failures, it fetches the failed job logs so downstream steps see the actual compiler/runtime error.
+3. **Pass 0 triage (Clef 2 decision model):** `@cf/cloudflare/clef-2` classifies the incident (`code_bug`, `setup_or_config`, `transient_external`, or `not_actionable`) and scores `is_patchable_in_code` and severity. Setup/config issues or transient failures are dismissed early without touching Artifacts or generative models.
+4. **Read-only code inspection (Cloudflare Artifacts):** If Clef 2 marks the failure patchable, Juryrigg auto-imports the repo into Cloudflare Artifacts on demand, resolves monorepo package-relative paths, and reads only the relevant source files via `repo.readFile()`.
+5. **Two-pass diagnosis & dry-run validation (Workers AI):** `@cf/qwen/qwen2.5-coder-32b-instruct` verifies the bug against the real source files (Pass 1) and generates a unified diff (Pass 2). Every diff is dry-run validated in memory before an email is ever sent (with one automatic retry on mismatch).
+6. **Human-in-the-loop approval (Email + `step.waitForEvent`):** Cloudflare Email Service sends a signed, single-use approve/reject email while the Workflow pauses at `step.waitForEvent("human-approval")`. Nothing is pushed until you explicitly confirm on the approval page.
+7. **Isolated patching & PR creation:** On approval, Juryrigg creates a shallow ephemeral fork in Cloudflare Artifacts, mints a short-lived write token, applies the diff in-Worker with `isomorphic-git` on a `juryrigg/fix-*` branch (never pushing to `main`), pushes to GitHub, opens a PR or comments on the failing PR, and deletes the ephemeral Artifacts fork in `finally`.
 
-First, install the dependencies:
+## Stack
+
+- **Web (`apps/web`):** Solid 2 SSR, `@solidjs/router`, `@tanstack/solid-query`, Tailwind CSS 4, `@ui-sdk/solid` + `@ui-sdk/core`
+- **API (`apps/server`, `packages/api`):** Private Cloudflare Worker (no public domain / `workers.dev`), Hono, oRPC, Better Auth, `evlog`
+- **Data & Infra (`packages/db`, `packages/infra`):** Drizzle ORM on Cloudflare D1, KV, Workflows, Artifacts, Workers AI, Email Service, provisioned with Alchemy 2
+- **Tooling:** Bun, Vite+ (`vp`), Varlock
+
+## Project structure
+
+```text
+Juryrigg/
+├── apps/
+│   ├── web/        # Solid 2 SSR frontend + Service Binding proxy
+│   └── server/     # Private Hono/oRPC Worker, webhooks, IncidentWorkflow, adapters
+├── packages/
+│   ├── api/        # Domain services, oRPC routers, diff applier, diagnosis & triage logic
+│   ├── auth/       # Better Auth config
+│   ├── db/         # Drizzle D1 schema & migrations
+│   └── infra/      # Alchemy 2 Cloudflare stack
+└── docs/project/   # Architecture, ADRs, roadmap
+```
+
+## Local development
 
 ```bash
 bun install
-```
-
-## Database Setup
-
-This project uses Cloudflare D1 (SQLite) with Drizzle ORM.
-
-Runtime database access uses the Cloudflare `DB` binding from `packages/infra/alchemy.run.ts`. If a local `DATABASE_URL` is present, it is only for database tooling.
-
-Alchemy provisions the D1 database and applies migrations during `deploy`.
-
-1. Generate migration files:
-
-```bash
-bun run db:generate
-```
-
-Then, run the development server:
-
-```bash
+bun run env:generate
 bun run dev
 ```
 
-Open [http://localhost:3001](http://localhost:3001) in your browser to see the web application.
-The API is running at [http://localhost:3000](http://localhost:3000).
+Useful scripts:
 
-## Environment Configuration
-
-Each app owns its environment schema in `.env.schema`. Varlock generates `src/env.ts` during installation. Run `bun run env:generate` after changing a schema. Commit schemas, and keep secrets in ignored env files or your deployment platform.
-
-Import the generated `ENV` accessor in application code. Shared database and auth packages receive configuration or initialized clients from the application. See [Varlock's monorepo guide](https://varlock.dev/guides/monorepos/).
-
-For Cloudflare, Alchemy loads and validates deployment inputs with `varlock/auto-load` in its Node/Bun deployment process. Worker code reads native bindings; web clients use the framework's public env API through `src/env.public.ts` where needed. Alchemy supplies resource URLs and managed database credentials. In-Worker Varlock protections are deferred until an official Alchemy integration is available; see [the non-Wrangler deployment guidance](https://varlock.dev/integrations/cloudflare/#non-wrangler-deploy-tools-alchemy-sst-pulumi).
-
-Bun's automatic env loading is disabled in `bunfig.toml`. The framework integration or server bootstrap loads Varlock. Node deployments must include Varlock and its dependencies alongside the app schema.
-
-Run standalone Node/Bun tools that use Varlock from the owning app directory so they load that app's schema and env files. `env:generate` only generates TypeScript files; it does not initialize environment values in a subsequent command.
-
-## Deployment
-
-### Alchemy
-
-- Target: web on Cloudflare + server on Cloudflare
-- Configure provider accounts: `cd packages/infra && bunx alchemy profile edit`
-- Dev: bun run dev
-- Deploy: bun run deploy
-- Destroy: bun run destroy
-
-`alchemy profile edit` stores the selected Axiom, Cloudflare, Neon, PlanetScale, and/or Prisma provider profiles under `~/.alchemy`; no provider-specific setup command is required by this scaffold.
-
-Development defaults to `dev_<username>`. Deploy and destroy default to `live_<username>`. Set `ALCHEMY_STAGE` to override the default. For production, run the deploy with an explicit stage from `packages/infra`:
-
-```bash
-cd packages/infra && bunx alchemy deploy --stage production
-```
-
-### Production origins
-
-- Required after the first deploy: set `CORS_ORIGIN` in `apps/server/.env` to the exact deployed web origin, such as `https://app.example.com`, then deploy the server again.
-
-## Git Hooks and Formatting
-
-- Optional native Vite+ hooks: `bun run hooks:setup`
-- Docs: [Vite+ commit hooks](https://viteplus.dev/guide/commit-hooks)
-- Run checks: `bun run check`
-
-## Project Structure
-
-```
-Juryrigg/
-├── apps/
-│   ├── web/         # Frontend application (Solid)
-│   └── server/      # Backend API (Hono, ORPC)
-├── packages/
-│   ├── api/         # API layer / business logic
-│   ├── auth/        # Authentication configuration & logic
-│   └── db/          # Database schema & queries
-```
-
-## Available Scripts
-
-- `bun run dev`: Start all applications in development mode
-- `bun run build`: Build all applications
-- `bun run dev:web`: Start only the web application
-- `bun run dev:server`: Start only the server
-- `bun run check-types`: Check TypeScript types across all apps
-- `bun run db:generate`: Generate database client/types
-- `bun run check`: Run Vite+ format/lint checks and workspace TypeScript checks
-- `bun run lint`: Run Vite+ lint checks
-- `bun run format`: Run Vite+ formatting
-- `bun run staged`: Run Vite+ checks against staged files
-- `bun run hooks:setup`: Install Vite+ native Git hooks with `vp config`
+- `bun run check` — formatting, linting, and type-checking across the workspace
+- `bun run test` — run unit and integration tests (`packages/api`, `apps/server`, `apps/web`)
+- `bun run build` — build all apps and packages
+- `bun run db:generate` — generate Drizzle migrations for D1
+- `bun run --cwd packages/infra deploy -- --stage prod --yes --no-input` — deploy to Cloudflare
