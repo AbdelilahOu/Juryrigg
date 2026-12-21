@@ -729,7 +729,9 @@ export async function runIncidentWorkflowSteps(
 export function createWorkflowPatchingDeps(
   env: IncidentWorkflowRuntimeEnv,
 ): IncidentWorkflowPatchingDeps {
-  const rawWorkspace = createArtifactsWorkspaceAdapter(env.ARTIFACTS);
+  const rawWorkspace = createArtifactsWorkspaceAdapter(env.ARTIFACTS, {
+    githubToken: env.GITHUB_TOKEN,
+  });
   const rawGitHub = createGitHubAdapter({ token: env.GITHUB_TOKEN });
 
   const artifactsWorkspace: ArtifactsWorkspacePort = {
@@ -740,6 +742,11 @@ export function createWorkflowPatchingDeps(
           repo: input.repo,
           ref: input.baseBranch,
         }),
+        sourceRepo: {
+          owner: input.owner,
+          repo: input.repo,
+          branch: input.baseBranch,
+        },
         targetRepoName: input.ephemeralName,
         defaultBranchOnly: true,
       });
@@ -828,7 +835,9 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
     initServerLogger();
 
     const db = createDb(this.env);
-    const artifacts = createArtifactsReaderAdapter(this.env.ARTIFACTS);
+    const artifacts = createArtifactsReaderAdapter(this.env.ARTIFACTS, {
+      githubToken: this.env.GITHUB_TOKEN,
+    });
     const ai = createWorkersAiAdapter(this.env.AI);
     const clefTriage = createCloudflareClefTriageAdapter(this.env.AI);
     const approvalEmail = createCloudflareEmailAdapter(this.env.EMAIL);
