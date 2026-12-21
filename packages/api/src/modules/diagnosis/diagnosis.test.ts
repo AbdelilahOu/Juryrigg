@@ -499,4 +499,247 @@ describe("runTwoPassDiagnosis", () => {
     expect(sentPrompt).not.toContain("synthetic_secret_key_0001");
     expect(sentPrompt).toContain("[REDACTED]");
   });
+
+  it("strengthens Pass 2 prompt with verbatim context rules and 1-indexed line numbers", async () => {
+    const fullFileContext: DiagnosisContext = {
+      ...SYNTHETIC_CODE_BUG_CONTEXT,
+      fileSnippets: [
+        {
+          path: "src/billing/invoice.ts",
+          content: [
+            "export function calculateInvoiceTotal(items: Array<{ amountCents?: number } | undefined>) {",
+            "  let total = 0;",
+            "  for (const item of items) {",
+            "    total += item.amountCents ?? 0;",
+            "  }",
+            "  return total;",
+            "}",
+          ].join("\n"),
+        },
+      ],
+    };
+
+    const fullFileDiff = [
+      "--- a/src/billing/invoice.ts",
+      "+++ b/src/billing/invoice.ts",
+      "@@ -2,5 +2,5 @@",
+      "   let total = 0;",
+      "   for (const item of items) {",
+      "-    total += item.amountCents ?? 0;",
+      "+    total += item?.amountCents ?? 0;",
+      "   }",
+      "   return total;",
+    ].join("\n");
+
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item can be undefined in calculateInvoiceTotal.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Guard undefined item with optional chaining.",
+        unifiedDiff: fullFileDiff,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+    ]);
+
+    const result = await runTwoPassDiagnosis(fullFileContext, { ai: fakeAi.port });
+
+    expect(fakeAi.calls).toHaveLength(2);
+    expect(result.pass2?.unifiedDiff).toBe(fullFileDiff);
+
+    const pass1Prompt = fakeAi.calls[0]?.userPrompt ?? "";
+    const pass2SystemPrompt = fakeAi.calls[1]?.systemPrompt ?? "";
+    const pass2UserPrompt = fakeAi.calls[1]?.userPrompt ?? "";
+
+    expect(pass1Prompt).not.toContain("1 | export function calculateInvoiceTotal");
+    expect(pass2SystemPrompt).toMatch(/verbatim/i);
+    expect(pass2SystemPrompt).toMatch(/never wrap/i);
+    expect(pass2UserPrompt).toContain("1 | export function calculateInvoiceTotal");
+    expect(pass2UserPrompt).toContain("4 |     total += item.amountCents ?? 0;");
+  });
+
+  it("includes startLine-offset 1-indexed line numbers in Pass 2 prompts for partial snippets", async () => {
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item can be undefined in calculateInvoiceTotal.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Guard undefined item with optional chaining.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+    ]);
+
+    const result = await runTwoPassDiagnosis(SYNTHETIC_CODE_BUG_CONTEXT, { ai: fakeAi.port });
+
+    expect(fakeAi.calls).toHaveLength(2);
+    expect(result.pass2?.unifiedDiff).toBe(VALID_UNIFIED_DIFF);
+
+    const pass2UserPrompt = fakeAi.calls[1]?.userPrompt ?? "";
+    expect(pass2UserPrompt).toContain("10 | export function calculateInvoiceTotal");
+    expect(pass2UserPrompt).toContain("11 |   let total = 0;");
+    expect(pass2UserPrompt).toContain("13 |     total += item.amountCents ?? 0;");
+  });
+
+  it("retries Pass 2 once with PatchApplyError feedback when wrapped context fails dry-run and recovers", async () => {
+    const singleLineSourceContext: DiagnosisContext = {
+      ...SYNTHETIC_CODE_BUG_CONTEXT,
+      fileSnippets: [
+        {
+          path: "src/billing/invoice.ts",
+          content: [
+            "export function calculateInvoiceTotal(items: Array<{ amountCents?: number } | undefined>) {",
+            "  const validItems = items.filter((entry) => entry !== undefined && entry.amountCents !== undefined);",
+            "  return validItems.reduce((sum, item) => sum + item.amountCents, 0);",
+            "}",
+          ].join("\n"),
+        },
+      ],
+    };
+
+    // Simulates an LLM wrapping a single-line context statement across multiple lines
+    const wrappedBrokenDiff = [
+      "--- a/src/billing/invoice.ts",
+      "+++ b/src/billing/invoice.ts",
+      "@@ -1,4 +1,4 @@",
+      " export function calculateInvoiceTotal(items: Array<{ amountCents?: number } | undefined>) {",
+      "   const validItems = items.filter(",
+      "     (entry) => entry !== undefined && entry.amountCents !== undefined",
+      "   );",
+      "-  return validItems.reduce((sum, item) => sum + item.amountCents, 0);",
+      "+  return validItems.reduce((sum, item) => sum + (item?.amountCents ?? 0), 0);",
+      " }",
+    ].join("\n");
+
+    const fixedVerbatimDiff = [
+      "--- a/src/billing/invoice.ts",
+      "+++ b/src/billing/invoice.ts",
+      "@@ -1,4 +1,4 @@",
+      " export function calculateInvoiceTotal(items: Array<{ amountCents?: number } | undefined>) {",
+      "   const validItems = items.filter((entry) => entry !== undefined && entry.amountCents !== undefined);",
+      "-  return validItems.reduce((sum, item) => sum + item.amountCents, 0);",
+      "+  return validItems.reduce((sum, item) => sum + (item?.amountCents ?? 0), 0);",
+      " }",
+    ].join("\n");
+
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item.amountCents can be undefined inside reduce.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Guard item.amountCents inside reduce (wrapped context).",
+        unifiedDiff: wrappedBrokenDiff,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Guard item.amountCents inside reduce with verbatim context.",
+        unifiedDiff: fixedVerbatimDiff,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+    ]);
+
+    const result = await runTwoPassDiagnosis(singleLineSourceContext, { ai: fakeAi.port });
+
+    expect(fakeAi.calls).toHaveLength(3);
+    const retryPrompt = fakeAi.calls[2]?.userPrompt ?? "";
+    expect(retryPrompt).toContain("CONTEXT_MISMATCH");
+    expect(retryPrompt).toContain("src/billing/invoice.ts");
+    expect(retryPrompt).toContain("Context mismatch in src/billing/invoice.ts");
+
+    expect(result.pass1.isCodeBug).toBe(true);
+    expect(result.skippedPatchReason).toBeUndefined();
+    expect(result.pass2).toEqual({
+      summary: "Guard item.amountCents inside reduce with verbatim context.",
+      unifiedDiff: fixedVerbatimDiff,
+      affectedFiles: ["src/billing/invoice.ts"],
+    });
+  });
+
+  it("fails closed without returning a broken diff when Pass 2 dry-run fails on both attempts", async () => {
+    const brokenDiffAttempt1 = [
+      "--- a/src/billing/invoice.ts",
+      "+++ b/src/billing/invoice.ts",
+      "@@ -11,5 +11,5 @@",
+      "   let total = 0;",
+      "   for (const item of items) {",
+      "-    total += item.wrongField ?? 0;",
+      "+    total += item?.amountCents ?? 0;",
+      "   }",
+      "   return total;",
+    ].join("\n");
+
+    const brokenDiffAttempt2 = [
+      "--- a/src/billing/invoice.ts",
+      "+++ b/src/billing/invoice.ts",
+      "@@ -11,5 +11,5 @@",
+      "   let total = 0;",
+      "   for (const item of items) {",
+      "-    total += item.stillWrong ?? 0;",
+      "+    total += item?.amountCents ?? 0;",
+      "   }",
+      "   return total;",
+    ].join("\n");
+
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item can be undefined in calculateInvoiceTotal.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Attempt 1 broken diff.",
+        unifiedDiff: brokenDiffAttempt1,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Attempt 2 still broken diff.",
+        unifiedDiff: brokenDiffAttempt2,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+    ]);
+
+    const result = await runTwoPassDiagnosis(SYNTHETIC_CODE_BUG_CONTEXT, { ai: fakeAi.port });
+
+    expect(fakeAi.calls).toHaveLength(3);
+    expect(result.pass1.isCodeBug).toBe(true);
+    expect(result.pass2).toBeUndefined();
+    expect(result.skippedPatchReason).toContain("dry-run validation");
+    expect(result.skippedPatchReason).toContain("Context mismatch in src/billing/invoice.ts");
+  });
+
+  it("skips dry-run validation cleanly when target files are absent from fileSnippets", async () => {
+    const contextWithoutSnippets: DiagnosisContext = {
+      ...SYNTHETIC_CODE_BUG_CONTEXT,
+      fileSnippets: [],
+    };
+
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item can be undefined in calculateInvoiceTotal.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+      },
+      {
+        summary: "Guard undefined item with optional chaining.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/billing/invoice.ts"],
+      },
+    ]);
+
+    const result = await runTwoPassDiagnosis(contextWithoutSnippets, { ai: fakeAi.port });
+
+    expect(fakeAi.calls).toHaveLength(2);
+    expect(result.pass2?.unifiedDiff).toBe(VALID_UNIFIED_DIFF);
+  });
 });

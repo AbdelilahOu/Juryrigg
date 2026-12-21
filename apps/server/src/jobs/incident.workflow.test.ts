@@ -700,6 +700,80 @@ describe("IncidentWorkflow", () => {
     expect(fakeStep.executedSteps).not.toContain(SEND_APPROVAL_EMAIL_STEP_NAME);
   });
 
+  it("fails closed and skips approval email when Pass 2 dry-run validation fails after retry", async () => {
+    const { userId, incidentId } = await seedIncident();
+    const artifacts = createInMemoryArtifactsReader({
+      "acme/checkout@main": {
+        "src/checkout.ts":
+          "export function calculateTotal(order?: { total: number }) {\n  return order.total;\n}\n",
+      },
+    });
+    const brokenDiff = [
+      "--- a/src/checkout.ts",
+      "+++ b/src/checkout.ts",
+      "@@ -1,3 +1,3 @@",
+      " export function calculateTotal(order?: { total: number }) {",
+      "-  return order.nonExistentField;",
+      "+  return order?.total ?? 0;",
+      " }",
+    ].join("\n");
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "order may be undefined before accessing order.total.",
+        suspectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Broken diff attempt 1.",
+        unifiedDiff: brokenDiff,
+        affectedFiles: ["src/checkout.ts"],
+      },
+      {
+        summary: "Broken diff attempt 2.",
+        unifiedDiff: brokenDiff,
+        affectedFiles: ["src/checkout.ts"],
+      },
+    ]);
+    const fakeEmail = createInMemoryApprovalEmailPort();
+    const fakeStep = createFakeWorkflowStep();
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      approvalEmail: fakeEmail,
+      approvalConfig: {
+        from: "alerts@example.test",
+        to: "oncall@example.test",
+        baseUrl: "https://server.example.test",
+        tokenSecret: "test-workflow-approval-secret-0123456789",
+      },
+      workflowInstanceId: "wf-dry-run-fail-closed-1",
+    });
+
+    expect(result.status).toBe("dismissed");
+    expect(result.isCodeBug).toBe(true);
+    expect(fakeAi.calls).toHaveLength(3);
+    expect(fakeEmail.sent).toHaveLength(0);
+    expect(fakeStep.waitCalls).toHaveLength(0);
+    expect(fakeStep.executedSteps).toEqual([
+      "load-incident",
+      "inspect-code",
+      "diagnose-incident",
+      "persist-diagnosis",
+      "mark-dismissed",
+    ]);
+
+    const updatedIncident = await getIncidentById(testDb.db, userId, { id: incidentId });
+    expect(updatedIncident.status).toBe("dismissed");
+
+    const diagnoses = await listIncidentDiagnoses(testDb.db, incidentId);
+    expect(diagnoses).toHaveLength(1);
+    expect(diagnoses[0]?.isCodeBug).toBe(true);
+    expect(diagnoses[0]?.unifiedDiff).toBeNull();
+  });
+
   it("executes approved patch, persists patch metadata, marks patched, and tears down ephemeral Artifacts repo", async () => {
     const { userId, incidentId } = await seedIncident();
     const initialSource =
