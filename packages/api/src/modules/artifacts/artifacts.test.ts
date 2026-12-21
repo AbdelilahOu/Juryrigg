@@ -13,6 +13,7 @@ import {
   inspectIncidentCode,
   inspectIncidentCodeInputSchema,
   normalizeCandidateFilePath,
+  resolveMonorepoPath,
   type ArtifactRepoRef,
   type ArtifactsReaderPort,
 } from "./index";
@@ -346,5 +347,117 @@ describe("inspectIncidentCode", () => {
 
     expect(result.filesReadCount).toBe(3);
     expect(result.estimatedOps).toBe(0.03);
+  });
+
+  it("resolves monorepo package-relative paths via resolvePath and stores repo-root paths in result.files", async () => {
+    const reader = createInMemoryArtifactsReader({
+      [formatArtifactRepoKey(SYNTHETIC_REPO_REF)]: {
+        "apps/server/src/index.ts": "export function startServer() { return 1; }\n",
+        "apps/web/src/index.ts": "export function mountWeb() { return 2; }\n",
+      },
+    });
+
+    const result = await inspectIncidentCode(
+      {
+        repo: SYNTHETIC_REPO_REF,
+        errorMessage: "Scope failed /home/runner/work/monorepo/apps/server",
+        stackTrace: 'src/index.ts:61:20: ERROR: Expected ")" but found ";"',
+      },
+      reader,
+    );
+
+    expect(result.files).toEqual([
+      {
+        path: "apps/server/src/index.ts",
+        content: "export function startServer() { return 1; }\n",
+        truncated: false,
+        byteSize: 44,
+      },
+    ]);
+    expect(result.filesReadCount).toBe(2);
+    expect(result.skippedPaths).toEqual([]);
+  });
+
+  it("fails closed when multiple monorepo paths match and error context is ambiguous", async () => {
+    const reader = createInMemoryArtifactsReader({
+      [formatArtifactRepoKey(SYNTHETIC_REPO_REF)]: {
+        "apps/server/src/index.ts": "export const server = true;\n",
+        "apps/web/src/index.ts": "export const web = true;\n",
+      },
+    });
+
+    const result = await inspectIncidentCode(
+      {
+        repo: SYNTHETIC_REPO_REF,
+        errorMessage: "Build failed with syntax error",
+        stackTrace: 'src/index.ts:61:20: ERROR: Expected ")" but found ";"',
+      },
+      reader,
+    );
+
+    expect(result.files).toEqual([]);
+    expect(result.filesReadCount).toBe(1);
+    expect(result.skippedPaths).toEqual(["src/index.ts"]);
+  });
+});
+
+describe("resolveMonorepoPath", () => {
+  const monorepoTree = [
+    "package.json",
+    "apps/server/src/index.ts",
+    "apps/web/src/index.ts",
+    "packages/api/src/client.ts",
+    "node_modules/some-pkg/src/index.ts",
+  ];
+
+  it("returns the unique repo-root path when exactly 1 blob matches", () => {
+    expect(resolveMonorepoPath(monorepoTree, "src/client.ts")).toBe("packages/api/src/client.ts");
+    expect(resolveMonorepoPath(monorepoTree, "./src/client.ts")).toBe("packages/api/src/client.ts");
+  });
+
+  it("disambiguates multiple matches using workspace/scope tokens like 'Scope failed .../server'", () => {
+    expect(
+      resolveMonorepoPath(monorepoTree, "src/index.ts", {
+        errorText: 'Scope failed .../server\nsrc/index.ts:61:20: ERROR: Expected ")"',
+      }),
+    ).toBe("apps/server/src/index.ts");
+
+    expect(
+      resolveMonorepoPath(monorepoTree, "src/index.ts", {
+        errorText: "apps/web:build failed at src/index.ts:10:4",
+      }),
+    ).toBe("apps/web/src/index.ts");
+  });
+
+  it("prefers exact full package prefix over leaf-segment tie", () => {
+    const collidingLeafTree = ["apps/server/src/index.ts", "packages/server/src/index.ts"];
+
+    expect(
+      resolveMonorepoPath(collidingLeafTree, "src/index.ts", {
+        errorText: "apps/server:build failed at src/index.ts:5:1",
+      }),
+    ).toBe("apps/server/src/index.ts");
+
+    // Tied leaf segment without full prefix -> fail closed
+    expect(
+      resolveMonorepoPath(collidingLeafTree, "src/index.ts", {
+        errorText: "Scope failed .../server",
+      }),
+    ).toBeNull();
+  });
+
+  it("fails closed (returns null) when 0 matches exist or multiple matches remain ambiguous", () => {
+    expect(resolveMonorepoPath(monorepoTree, "src/missing.ts")).toBeNull();
+    expect(resolveMonorepoPath(monorepoTree, "src/index.ts")).toBeNull();
+    expect(
+      resolveMonorepoPath(monorepoTree, "src/index.ts", {
+        errorText: "SyntaxError: Unexpected token in src/index.ts",
+      }),
+    ).toBeNull();
+    expect(
+      resolveMonorepoPath(monorepoTree, "src/index.ts", {
+        errorText: "Both server and web failed",
+      }),
+    ).toBeNull();
   });
 });

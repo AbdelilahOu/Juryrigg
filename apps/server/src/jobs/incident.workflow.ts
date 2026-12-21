@@ -54,8 +54,12 @@ import {
   type ClefTriageResult,
 } from "../adapters/clef";
 import { createCloudflareEmailAdapter } from "../adapters/email";
-import { createIsomorphicGitRuntime } from "../adapters/git-runtime";
-import { createGitHubAdapter, type GitHubCheckLogsPort } from "../adapters/github";
+import { createIsomorphicGitRuntime, GitRuntimeError } from "../adapters/git-runtime";
+import {
+  createGitHubAdapter,
+  type GitHubCheckLogsPort,
+  type GitHubPullRequestMetadataPort,
+} from "../adapters/github";
 import { initServerLogger } from "../http/middleware/logging";
 
 export type { IncidentWorkflowParams } from "@Juryrigg/infra/alchemy.run";
@@ -122,6 +126,7 @@ export interface IncidentWorkflowDeps {
   ai: WorkersAiPort;
   clefTriage?: ClefTriagePort;
   githubCheckLogs?: GitHubCheckLogsPort;
+  githubPrMetadata?: GitHubPullRequestMetadataPort;
   patchableThreshold?: number;
   approvalEmail?: ApprovalEmailPort;
   approvalConfig?: IncidentWorkflowApprovalConfig;
@@ -432,6 +437,7 @@ export async function runIncidentWorkflowSteps(
     return inspectIncidentCode(
       {
         repo: loaded.repo,
+        errorMessage: loaded.errorMessage,
         stackTrace: loaded.stackTrace ?? undefined,
         changedFiles: [],
         candidatePaths: [],
@@ -665,12 +671,28 @@ export async function runIncidentWorkflowSteps(
           );
         }
 
+        let baseBranch = loaded.defaultBranch;
+        if (loaded.prNumber && loaded.prNumber > 0 && deps.githubPrMetadata) {
+          try {
+            const prHeadBranch = await deps.githubPrMetadata.getPullRequestHeadBranch({
+              owner: loaded.repo.owner,
+              repo: loaded.repo.repo,
+              prNumber: loaded.prNumber,
+            });
+            if (prHeadBranch) {
+              baseBranch = prHeadBranch;
+            }
+          } catch {
+            // Fail soft: fall back to defaultBranch
+          }
+        }
+
         return executeApprovedPatch(
           {
             incidentId: loaded.incidentId,
             owner: loaded.repo.owner,
             repo: loaded.repo.repo,
-            baseBranch: loaded.defaultBranch,
+            baseBranch,
             defaultBranch: loaded.defaultBranch,
             unifiedDiff,
             diagnosisSummary: diagnosis.pass2?.summary ?? diagnosis.pass1.reasoning,
@@ -750,13 +772,21 @@ export async function runIncidentWorkflowSteps(
   };
 }
 
+export interface CreateWorkflowPatchingDepsOverrides {
+  createGitRuntime?: typeof createIsomorphicGitRuntime;
+}
+
 export function createWorkflowPatchingDeps(
   env: IncidentWorkflowRuntimeEnv,
+  overrides: CreateWorkflowPatchingDepsOverrides = {},
 ): IncidentWorkflowPatchingDeps {
   const rawWorkspace = createArtifactsWorkspaceAdapter(env.ARTIFACTS, {
     githubToken: env.GITHUB_TOKEN,
   });
   const rawGitHub = createGitHubAdapter({ token: env.GITHUB_TOKEN });
+  const createGitRuntime = overrides.createGitRuntime ?? createIsomorphicGitRuntime;
+  const forkDefaultBranches = new Map<string, string>();
+  const forkRemotesByName = new Map<string, string>();
 
   const artifactsWorkspace: ArtifactsWorkspacePort = {
     async createShallowFork(input) {
@@ -774,6 +804,9 @@ export function createWorkflowPatchingDeps(
         targetRepoName: input.ephemeralName,
         defaultBranchOnly: true,
       });
+
+      forkDefaultBranches.set(fork.remote, fork.defaultBranch);
+      forkRemotesByName.set(fork.name, fork.remote);
 
       return {
         ephemeralName: fork.name,
@@ -794,6 +827,11 @@ export function createWorkflowPatchingDeps(
     },
 
     async deleteEphemeralRepo(input) {
+      const remote = forkRemotesByName.get(input.ephemeralName);
+      if (remote) {
+        forkDefaultBranches.delete(remote);
+        forkRemotesByName.delete(input.ephemeralName);
+      }
       await rawWorkspace.deleteEphemeralRepo({
         repoName: input.ephemeralName,
       });
@@ -802,27 +840,55 @@ export function createWorkflowPatchingDeps(
 
   const gitRuntime: GitPatchRuntime = {
     async applyCommitAndPush(input) {
-      const runtime = createIsomorphicGitRuntime({
+      const runtime = createGitRuntime({
         maxRepoBytes: input.maxTreeBytes,
       });
       const pushUrl = input.pushUrl;
       const pushToken = input.pushToken ?? env.GITHUB_TOKEN;
-      const pushed = await runtime.applyPatchAndPush({
-        remoteUrl: input.cloneUrl,
-        authToken: input.gitToken,
-        ...(pushUrl
-          ? {
-              pushUrl,
-              pushToken: pushToken ?? "",
-              pushUsername: input.pushUsername ?? "x-access-token",
-            }
-          : {}),
-        baseBranch: input.baseBranch,
-        targetBranch: input.targetBranch,
-        unifiedDiff: input.unifiedDiff,
-        commitMessage: input.commitMessage,
-        author: input.author,
-      });
+      const pushUsername = input.pushUsername ?? "x-access-token";
+      const forkDefaultBranch = forkDefaultBranches.get(input.cloneUrl);
+      const canCloneFromGitHub = Boolean(pushUrl && pushToken && pushUrl !== input.cloneUrl);
+      const cloneFromGitHubFirst = Boolean(
+        canCloneFromGitHub && forkDefaultBranch && input.baseBranch !== forkDefaultBranch,
+      );
+
+      const runPatch = async (useGitHubClone: boolean) =>
+        runtime.applyPatchAndPush({
+          remoteUrl: useGitHubClone && pushUrl ? pushUrl : input.cloneUrl,
+          authToken: useGitHubClone && pushToken ? pushToken : input.gitToken,
+          ...(useGitHubClone ? { authUsername: pushUsername } : {}),
+          ...(pushUrl
+            ? {
+                pushUrl,
+                pushToken: pushToken ?? "",
+                pushUsername,
+              }
+            : {}),
+          baseBranch: input.baseBranch,
+          targetBranch: input.targetBranch,
+          unifiedDiff: input.unifiedDiff,
+          commitMessage: input.commitMessage,
+          author: input.author,
+        });
+
+      let pushed;
+      if (cloneFromGitHubFirst) {
+        pushed = await runPatch(true);
+      } else {
+        try {
+          pushed = await runPatch(false);
+        } catch (error) {
+          if (
+            canCloneFromGitHub &&
+            error instanceof GitRuntimeError &&
+            error.code === "GIT_OPERATION_FAILED"
+          ) {
+            pushed = await runPatch(true);
+          } else {
+            throw error;
+          }
+        }
+      }
 
       return {
         branchName: pushed.branch,
@@ -873,7 +939,7 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
     });
     const ai = createWorkersAiAdapter(this.env.AI);
     const clefTriage = createCloudflareClefTriageAdapter(this.env.AI);
-    const githubCheckLogs = createGitHubAdapter({ token: this.env.GITHUB_TOKEN });
+    const githubAdapter = createGitHubAdapter({ token: this.env.GITHUB_TOKEN });
     const approvalEmail = createCloudflareEmailAdapter(this.env.EMAIL);
     const approvalConfig =
       this.env.APPROVAL_TOKEN_SECRET &&
@@ -894,7 +960,8 @@ export class IncidentWorkflow extends WorkflowEntrypoint<
       artifacts,
       ai,
       clefTriage,
-      githubCheckLogs,
+      githubCheckLogs: githubAdapter,
+      githubPrMetadata: githubAdapter,
       approvalEmail,
       approvalConfig,
       patching,

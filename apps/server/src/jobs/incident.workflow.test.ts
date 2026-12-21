@@ -40,6 +40,7 @@ import {
 import { CLEF_MODEL_ID, createInMemoryClefTriageFake } from "../adapters/clef";
 import { initServerLogger } from "../http/middleware/logging";
 import {
+  createWorkflowPatchingDeps,
   EXECUTE_APPROVED_PATCH_STEP_NAME,
   HUMAN_APPROVAL_EVENT_TYPE,
   HUMAN_APPROVAL_STEP_NAME,
@@ -49,6 +50,7 @@ import {
   runIncidentWorkflowSteps,
   SEND_APPROVAL_EMAIL_STEP_NAME,
   type HumanApprovalEventPayload,
+  type IncidentWorkflowRuntimeEnv,
   type IncidentWorkflowStep,
 } from "./incident.workflow";
 
@@ -1199,6 +1201,241 @@ describe("IncidentWorkflow", () => {
     });
 
     expect(fetchLogCalls).toHaveLength(0);
+  });
+
+  it("resolves monorepo package-relative paths from CI logs and patches open PRs against the PR head branch while guarding defaultBranch", async () => {
+    const mapping = await createServiceMapping(testDb.db, "test-user-owner", {
+      serviceName: "monorepo-server",
+      githubOwner: "acme",
+      githubRepo: "monorepo",
+      defaultBranch: "main",
+      enabled: true,
+    });
+
+    const kv = createInMemoryDedupKv();
+    const prCommitSha = "1122334455667788990011223344556677889900";
+    const ingested = await ingestGitHubWebhook(
+      "check_run",
+      {
+        action: "completed",
+        repository: {
+          id: 54321,
+          name: "monorepo",
+          full_name: "acme/monorepo",
+          owner: { login: "acme" },
+        },
+        check_run: {
+          id: 888,
+          name: "build",
+          status: "completed",
+          conclusion: "failure",
+          head_sha: prCommitSha,
+          completed_at: "2026-12-21T21:00:00Z",
+          output: {
+            title: "Build failed",
+            summary: 'Check run "build" ended with failure',
+          },
+          pull_requests: [{ number: 27 }],
+        },
+      },
+      { db: testDb.db, kv },
+    );
+
+    expect(ingested.accepted).toBe(true);
+    const incidentId = ingested.incidentId!;
+
+    const monorepoLogExcerpt = [
+      "Scope failed /home/runner/work/monorepo/monorepo/apps/server",
+      '✘ [ERROR] Expected ")" but found ";"',
+      'src/index.ts:2:28: ERROR: Expected ")" but found ";"',
+      "##[error]Process completed with exit code 1.",
+    ].join("\n");
+
+    const brokenServerSource = [
+      "export function greet(name: string) {",
+      '  return console.log("hi", name;',
+      "}",
+      "",
+    ].join("\n");
+
+    const fixedMonorepoDiff = [
+      "--- a/apps/server/src/index.ts",
+      "+++ b/apps/server/src/index.ts",
+      "@@ -1,3 +1,3 @@",
+      " export function greet(name: string) {",
+      '-  return console.log("hi", name;',
+      '+  return console.log("hi", name);',
+      " }",
+    ].join("\n");
+
+    const artifacts = createInMemoryArtifactsReader({
+      [`acme/monorepo@${prCommitSha}`]: {
+        "apps/server/src/index.ts": brokenServerSource,
+        "apps/web/src/index.ts": "export const webApp = true;\n",
+      },
+    });
+    const fakeAi = createFakeWorkersAi([
+      {
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "Missing closing parenthesis in apps/server/src/index.ts.",
+        suspectedFiles: ["apps/server/src/index.ts"],
+      },
+      {
+        summary: "Add missing closing parenthesis in apps/server/src/index.ts.",
+        unifiedDiff: fixedMonorepoDiff,
+        affectedFiles: ["apps/server/src/index.ts"],
+      },
+    ]);
+
+    const prLookupCalls: Array<{ owner: string; repo: string; prNumber: number }> = [];
+    const artifactsWorkspace = createInMemoryArtifactsWorkspace();
+    const gitRuntime = createInMemoryGitPatchRuntime({
+      initialFiles: { "apps/server/src/index.ts": brokenServerSource },
+      commitSha: "cafebabe1234567890cafebabe1234567890abcd",
+    });
+    const githubPr = createInMemoryGitHubPrPort();
+
+    const fakeStep = createFakeWorkflowStep({
+      async onWaitForEvent() {
+        return { decision: "approved", decidedBy: mapping.userId };
+      },
+    });
+
+    const result = await runIncidentWorkflowSteps({ incidentId }, fakeStep.step, {
+      db: testDb.db,
+      artifacts,
+      ai: fakeAi.port,
+      githubCheckLogs: {
+        async fetchFailedCheckLogs() {
+          return monorepoLogExcerpt;
+        },
+      },
+      githubPrMetadata: {
+        async getPullRequestHeadBranch(input) {
+          prLookupCalls.push(input);
+          return "feat/pr-27-broken-syntax";
+        },
+      },
+      patching: {
+        artifactsWorkspace,
+        gitRuntime,
+        githubPr,
+      },
+      workflowInstanceId: "wf-monorepo-pr-patch-1",
+    });
+
+    expect(result.status).toBe("patched");
+    expect(result.filesReadCount).toBe(2);
+    expect(fakeAi.calls[0]?.userPrompt).toContain("apps/server/src/index.ts");
+    expect(fakeAi.calls[1]?.userPrompt).toContain("apps/server/src/index.ts");
+    expect(prLookupCalls).toEqual([{ owner: "acme", repo: "monorepo", prNumber: 27 }]);
+    expect(artifactsWorkspace.forks[0]?.baseBranch).toBe("feat/pr-27-broken-syntax");
+    expect(gitRuntime.calls[0]?.baseBranch).toBe("feat/pr-27-broken-syntax");
+    expect(gitRuntime.calls[0]?.targetBranch).toMatch(/^juryrigg\/fix-/);
+    expect(gitRuntime.calls[0]?.targetBranch).not.toBe("main");
+    expect(githubPr.comments).toHaveLength(1);
+    expect(githubPr.comments[0]?.prNumber).toBe(27);
+    expect(githubPr.createdPrs).toHaveLength(0);
+    expect(result.patch?.filesModified).toEqual(["apps/server/src/index.ts"]);
+  });
+
+  it("clones from GitHub in createWorkflowPatchingDeps when patching a non-default PR branch not present in the main-only Artifacts mirror", async () => {
+    const applyPatchCalls: Array<{
+      remoteUrl: string;
+      authToken: string;
+      authUsername?: string;
+      pushUrl?: string;
+      baseBranch: string;
+      targetBranch: string;
+    }> = [];
+
+    const fakeArtifactsBinding = {
+      async get() {
+        return {
+          async fork(name: string) {
+            return {
+              id: `fork-${name}`,
+              name,
+              description: null,
+              defaultBranch: "main",
+              remote: `https://artifacts.example.test/${name}.git`,
+              token: "unused-fork-token",
+            };
+          },
+          async createToken() {
+            return {
+              id: "tok-1",
+              plaintext: "art_write_token?expires=1893456000",
+              scope: "write" as const,
+              expiresAt: "2030-01-01T00:00:00Z",
+            };
+          },
+        };
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const deps = createWorkflowPatchingDeps(
+      {
+        ARTIFACTS: fakeArtifactsBinding as unknown as Artifacts,
+        GITHUB_TOKEN: "ghp_pr_clone_test_token_12345",
+      } as IncidentWorkflowRuntimeEnv,
+      {
+        createGitRuntime: () => ({
+          async applyPatchAndPush(input) {
+            applyPatchCalls.push({
+              remoteUrl: input.remoteUrl,
+              authToken: input.authToken,
+              authUsername: input.authUsername,
+              pushUrl: input.pushUrl,
+              baseBranch: input.baseBranch,
+              targetBranch: input.targetBranch,
+            });
+            return {
+              commitSha: "deadbeef1234567890deadbeef1234567890abcd",
+              branch: input.targetBranch,
+              modifiedFiles: ["apps/server/src/index.ts"],
+              deletedFiles: [],
+            };
+          },
+        }),
+      },
+    );
+
+    const fork = await deps.artifactsWorkspace.createShallowFork({
+      owner: "acme",
+      repo: "monorepo",
+      baseBranch: "feat/pr-27-broken-syntax",
+      ephemeralName: "juryrigg-patch-acme-monorepo-inc-27",
+    });
+
+    const commit = await deps.gitRuntime.applyCommitAndPush({
+      cloneUrl: fork.cloneUrl,
+      gitToken: "art_write_token",
+      pushUrl: "https://github.com/acme/monorepo.git",
+      baseBranch: "feat/pr-27-broken-syntax",
+      targetBranch: "juryrigg/fix-inc-27",
+      unifiedDiff: VALID_UNIFIED_DIFF,
+      commitMessage: "fix: resolve syntax error",
+      author: { name: "Juryrigg Bot", email: "juryrigg@users.noreply.github.com" },
+      maxTreeBytes: 25 * 1024 * 1024,
+    });
+
+    await deps.artifactsWorkspace.deleteEphemeralRepo({ ephemeralName: fork.ephemeralName });
+
+    expect(commit.branchName).toBe("juryrigg/fix-inc-27");
+    expect(applyPatchCalls).toHaveLength(1);
+    expect(applyPatchCalls[0]).toEqual({
+      remoteUrl: "https://github.com/acme/monorepo.git",
+      authToken: "ghp_pr_clone_test_token_12345",
+      authUsername: "x-access-token",
+      pushUrl: "https://github.com/acme/monorepo.git",
+      baseBranch: "feat/pr-27-broken-syntax",
+      targetBranch: "juryrigg/fix-inc-27",
+    });
   });
 });
 

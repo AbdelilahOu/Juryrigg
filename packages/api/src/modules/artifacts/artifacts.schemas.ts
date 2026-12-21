@@ -55,6 +55,7 @@ export type InspectCodeLimits = z.output<typeof inspectCodeLimitsSchema>;
 
 export const inspectIncidentCodeInputSchema = z.strictObject({
   repo: artifactRepoRefSchema,
+  errorMessage: z.string().optional(),
   stackTrace: z.string().optional(),
   changedFiles: z.array(z.string()).default([]),
   candidatePaths: z.array(z.string()).default([]),

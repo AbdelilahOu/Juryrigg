@@ -75,8 +75,14 @@ export async function inspectIncidentCode(
   });
 
   const files: FileSnippet[] = [];
+  const includedPaths = new Set<string>();
   const skippedPaths: string[] = [...rejectedPaths];
   const skippedSeen = new Set<string>(rejectedPaths);
+
+  const errorTextParts = [input.errorMessage, input.stackTrace].filter(
+    (part): part is string => typeof part === "string" && part.trim().length > 0,
+  );
+  const errorText = errorTextParts.length > 0 ? errorTextParts.join("\n") : undefined;
 
   const recordSkipped = (path: string) => {
     if (!skippedSeen.has(path)) {
@@ -94,11 +100,39 @@ export async function inspectIncidentCode(
       continue;
     }
 
-    const rawContent = await reader.readFile(input.repo, filePath);
+    let resolvedPath = filePath;
+    let rawContent = await reader.readFile(input.repo, filePath);
     filesReadCount += 1;
+
+    if (rawContent === null && reader.resolvePath) {
+      const candidateResolved = await reader.resolvePath(
+        input.repo,
+        filePath,
+        errorText ? { errorText } : undefined,
+      );
+      if (candidateResolved && candidateResolved !== filePath) {
+        if (includedPaths.has(candidateResolved)) {
+          continue;
+        }
+        if (filesReadCount >= limits.maxFiles) {
+          recordSkipped(filePath);
+          continue;
+        }
+        const resolvedContent = await reader.readFile(input.repo, candidateResolved);
+        filesReadCount += 1;
+        if (resolvedContent !== null) {
+          resolvedPath = candidateResolved;
+          rawContent = resolvedContent;
+        }
+      }
+    }
 
     if (rawContent === null) {
       recordSkipped(filePath);
+      continue;
+    }
+
+    if (includedPaths.has(resolvedPath)) {
       continue;
     }
 
@@ -107,8 +141,9 @@ export async function inspectIncidentCode(
     const snippet = truncateUtf8(rawContent, effectiveMaxBytes);
 
     totalBytes += snippet.byteSize;
+    includedPaths.add(resolvedPath);
     files.push({
-      path: filePath,
+      path: resolvedPath,
       content: snippet.content,
       truncated: snippet.truncated,
       byteSize: snippet.byteSize,

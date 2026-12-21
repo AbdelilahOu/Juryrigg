@@ -455,3 +455,84 @@ describe("GitHub Actions failed check-run log fetcher", () => {
     ).toBeNull();
   });
 });
+
+describe("GitHub pull request head branch lookup", () => {
+  it("fetches GET /repos/{owner}/{repo}/pulls/{prNumber} and returns head.ref", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify({
+          number: 18,
+          head: { ref: "feat/pr-monorepo-fix" },
+          base: { ref: "main" },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const adapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: fetchMock,
+    });
+
+    const headBranch = await adapter.getPullRequestHeadBranch({
+      owner: "acme",
+      repo: "demo",
+      prNumber: 18,
+    });
+
+    expect(headBranch).toBe("feat/pr-monorepo-fix");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://api.github.com/repos/acme/demo/pulls/18");
+    expect(calls[0]?.init?.method).toBe("GET");
+    expect(calls[0]?.init?.headers).toEqual({
+      Authorization: `Bearer ${FAKE_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Juryrigg",
+    });
+  });
+
+  it("fails soft (returns null) on missing token, invalid prNumber, HTTP error, missing head.ref, or network error", async () => {
+    const noToken = createGitHubAdapter({
+      token: "",
+      fetchImpl: async () => {
+        throw new Error("should not call fetch");
+      },
+    });
+    expect(
+      await noToken.getPullRequestHeadBranch({ owner: "acme", repo: "demo", prNumber: 18 }),
+    ).toBeNull();
+
+    const notFound = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () => new Response("Not Found", { status: 404 }),
+    });
+    expect(
+      await notFound.getPullRequestHeadBranch({ owner: "acme", repo: "demo", prNumber: 0 }),
+    ).toBeNull();
+    expect(
+      await notFound.getPullRequestHeadBranch({ owner: "acme", repo: "demo", prNumber: 999 }),
+    ).toBeNull();
+
+    const missingHead = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ number: 18, head: {} }), { status: 200 }),
+    });
+    expect(
+      await missingHead.getPullRequestHeadBranch({ owner: "acme", repo: "demo", prNumber: 18 }),
+    ).toBeNull();
+
+    const netErr = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () => {
+        throw new Error("socket hang up");
+      },
+    });
+    expect(
+      await netErr.getPullRequestHeadBranch({ owner: "acme", repo: "demo", prNumber: 18 }),
+    ).toBeNull();
+  });
+});
