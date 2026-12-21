@@ -39,7 +39,7 @@ export function TabsList(props: TabsListProps): JSX.Element {
   return (
     <UiTabsList
       aria-label={props["aria-label"]}
-      class={`flex items-center gap-1.5 overflow-x-auto pb-1 ${props.class ?? ""}`}
+      class={`flex items-center gap-1 overflow-x-auto rounded-xl border border-neutral-800/90 bg-neutral-950/75 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] ${props.class ?? ""}`}
     >
       {props.children}
     </UiTabsList>
@@ -58,7 +58,7 @@ export function TabsTab(props: TabsTabProps): JSX.Element {
     <UiTabsTab
       value={props.value}
       disabled={props.disabled}
-      class={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 data-selected:border-indigo-500/40 data-selected:bg-indigo-500/15 data-selected:text-indigo-200 data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
+      class={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-xs font-medium tracking-tight text-neutral-400 transition-all duration-150 hover:bg-white/[0.04] hover:text-neutral-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 data-selected:border-indigo-500/35 data-selected:bg-indigo-500/15 data-selected:text-indigo-200 data-selected:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
     >
       {props.children}
     </UiTabsTab>

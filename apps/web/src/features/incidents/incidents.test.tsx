@@ -148,9 +148,62 @@ describe("IncidentFeed", () => {
     expect(queryByText("billing-worker")).toBeNull();
   });
 
-  it("renders empty state when no incidents exist", () => {
-    const { getByText } = render(() => <IncidentFeed incidents={[]} />);
+  it("renders KPI summary strip with accurate status counts", () => {
+    const incidentsWithClosed: IncidentListItem[] = [
+      ...sampleIncidents,
+      {
+        id: "inc-dismissed-4",
+        source: "cloudflare_logpush",
+        status: "dismissed",
+        title: "Transient upstream timeout",
+        errorMessage: "Error: 502 Bad Gateway from upstream",
+        serviceName: "edge-proxy",
+        githubOwner: "acme-org",
+        githubRepo: "edge-proxy",
+        patchPrUrl: null,
+        occurrenceCount: 2,
+        lastSeenAt: new Date("2026-12-20T17:00:00Z"),
+      },
+      {
+        id: "inc-rejected-5",
+        source: "github_webhook",
+        status: "rejected",
+        title: "Rejected patch proposal",
+        errorMessage: "AssertionError: expected 200 to equal 201",
+        serviceName: "api-worker",
+        githubOwner: "acme-org",
+        githubRepo: "api-service",
+        patchPrUrl: null,
+        occurrenceCount: 1,
+        lastSeenAt: new Date("2026-12-20T16:30:00Z"),
+      },
+    ];
+
+    const { container } = render(() => <IncidentFeed incidents={incidentsWithClosed} />);
+
+    expect(container.querySelector('[data-kpi="total"]')?.textContent).toContain("5");
+    expect(container.querySelector('[data-kpi="awaiting_approval"]')?.textContent).toContain("1");
+    expect(container.querySelector('[data-kpi="patched"]')?.textContent).toContain("1");
+    expect(container.querySelector('[data-kpi="dismissed_triaged"]')?.textContent).toContain("2");
+  });
+
+  it("renders empty state with a direct link to connect a project when no incidents exist", () => {
+    const { getByRole, getByText } = render(() => <IncidentFeed incidents={[]} />);
     expect(getByText("No incidents recorded yet")).toBeTruthy();
+
+    const connectLink = getByRole("link", { name: "Connect your first project" });
+    expect(connectLink.getAttribute("href")).toBe("/dashboard/services");
+  });
+
+  it("allows resetting filter from filtered empty state", async () => {
+    const { getByRole, queryByText } = render(() => <IncidentFeed incidents={sampleIncidents} />);
+
+    await fireEvent.click(getByRole("tab", { name: /Dismissed/ }));
+    expect(queryByText("No incidents match this filter")).toBeTruthy();
+
+    await fireEvent.click(getByRole("button", { name: "Show all incidents" }));
+    expect(queryByText("checkout-worker")).toBeTruthy();
+    expect(queryByText("billing-worker")).toBeTruthy();
   });
 });
 
