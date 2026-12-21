@@ -324,6 +324,31 @@ describe("GitHub Actions failed check-run log fetcher", () => {
     expect(excerpt).toBe("TypeError: Cannot read properties of undefined");
   });
 
+  it("does not truncate job logs at the runner setup 'Complete job name:' header", () => {
+    const rawLog = [
+      "2026-12-21T20:10:00.0000000Z Current runner version: '2.321.0'",
+      "2026-12-21T20:10:00.1000000Z ##[group]Runner Image",
+      "2026-12-21T20:10:00.2000000Z Image: ubuntu-24.04",
+      "2026-12-21T20:10:00.3000000Z ##[endgroup]",
+      "2026-12-21T20:10:00.4000000Z Complete job name: deploy",
+      "2026-12-21T20:10:01.0000000Z ##[group]Run bun run build",
+      '2026-12-21T20:10:02.0000000Z ✘ [ERROR] Expected ")" but found ";"',
+      '2026-12-21T20:10:02.1000000Z ##[error]src/index.ts:61:20: ERROR: Expected ")" but found ";"',
+      "2026-12-21T20:10:02.2000000Z ##[error]Process completed with exit code 1.",
+      "2026-12-21T20:10:03.0000000Z Post job cleanup.",
+      "2026-12-21T20:10:03.1000000Z ##[group]Post Run actions/checkout@v4",
+      "2026-12-21T20:10:04.0000000Z Cleaning up orphan processes",
+    ].join("\n");
+
+    const excerpt = extractFailedCheckLogExcerpt(rawLog);
+    expect(excerpt).not.toBeNull();
+    expect(excerpt).toContain('##[error]src/index.ts:61:20: ERROR: Expected ")" but found ";"');
+    expect(excerpt).toContain("##[error]Process completed with exit code 1.");
+    expect(excerpt).not.toContain("Post job cleanup.");
+    expect(excerpt).not.toContain("Post Run actions/checkout@v4");
+    expect(excerpt).not.toContain("Cleaning up orphan processes");
+  });
+
   it("falls back to last non-cleanup lines when no error marker matches and caps output at 8,000 chars", () => {
     const noMarkerLog = [
       "2026-12-21T20:10:00Z step 1 ok",
