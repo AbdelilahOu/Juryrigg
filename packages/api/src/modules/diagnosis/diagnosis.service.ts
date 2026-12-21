@@ -1,3 +1,4 @@
+import { applyUnifiedDiffToFiles, PatchApplyError } from "../patching/diff-apply";
 import {
   DEFAULT_WORKERS_AI_MODEL,
   DiagnosisAiResponseError,
@@ -37,7 +38,9 @@ const PASS2_SYSTEM_PROMPT = [
   "Never modify secrets, .env files, or CI/CD workflows unless explicitly instructed.",
   "Respond ONLY with a single JSON object matching this exact schema (no extra keys):",
   '{ "summary": string, "unifiedDiff": string, "affectedFiles": string[] }',
-  "The unifiedDiff must use standard unified diff headers (--- a/<path>, +++ b/<path>, @@ -l,s +l,s @@).",
+  "The unifiedDiff must use standard unified diff headers (--- a/<path>, +++ b/<path>, @@ -l,s +l,s @@) with accurate 1-indexed hunk line numbers matching the provided source snippets.",
+  "CRITICAL: Copy every context (' ') line and removed ('-') line verbatim character-for-character from the provided source files, preserving exact indentation, quotes, whitespace, and single-line formatting.",
+  "NEVER wrap, split, reformat, or paraphrase unchanged lines inside diff context (' ') or removed ('-') lines, and do NOT copy the snippet line-number prefixes (e.g. '12 | ') into unifiedDiff lines.",
 ].join("\n");
 
 const HUNK_HEADER_REGEX = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(?: .*)?$/;
@@ -353,9 +356,22 @@ export function validateUnifiedDiff(
   return { normalizedDiff, affectedFiles };
 }
 
+function formatSnippetWithLineNumbers(content: string, startLine = 1): string {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  const maxLineNumber = startLine + lines.length - 1;
+  const width = String(maxLineNumber).length;
+  return lines
+    .map((line, index) => `${String(startLine + index).padStart(width, " ")} | ${line}`)
+    .join("\n");
+}
+
 function buildContextSection(
   context: ParsedDiagnosisContext,
   budget: Required<DiagnosisPromptBudget>,
+  options: { includeLineNumbers?: boolean } = {},
 ): string {
   const sections: string[] = [
     `Service: ${redactSecrets(context.serviceName)}`,
@@ -378,7 +394,11 @@ function buildContextSection(
           : snippet.startLine !== undefined
             ? ` (from line ${snippet.startLine})`
             : "";
-      const safeContent = truncateToBudget(redactSecrets(snippet.content), budget.maxSnippetChars);
+      const redactedContent = redactSecrets(snippet.content);
+      const formattedContent = options.includeLineNumbers
+        ? formatSnippetWithLineNumbers(redactedContent, snippet.startLine ?? 1)
+        : redactedContent;
+      const safeContent = truncateToBudget(formattedContent, budget.maxSnippetChars);
       return `--- File: ${snippet.path}${lineRange} ---\n${safeContent}`;
     });
     sections.push(`Source File Snippets:\n${renderedSnippets.join("\n\n")}`);
@@ -428,10 +448,33 @@ function buildPass1UserPrompt(
   return truncateToBudget(body, budget.maxPromptChars);
 }
 
+function buildPass2RetryFeedback(error: PatchApplyError): string {
+  const details: string[] = [
+    "Previous Pass 2 Diff Validation Failed (Retry Attempt 2 of 2):",
+    `Dry-run patch application failed with ${error.code}: ${error.message}`,
+  ];
+
+  const expectedOldLines = error.details?.expectedOldLines;
+  if (Array.isArray(expectedOldLines) && expectedOldLines.length > 0) {
+    const preview = expectedOldLines
+      .slice(0, 12)
+      .map((line) => `  ${String(line)}`)
+      .join("\n");
+    details.push(`Lines that failed to match the source file:\n${preview}`);
+  }
+
+  details.push(
+    "Fix the unifiedDiff so every context (' ') and removed ('-') line is copied verbatim character-for-character from the provided source file snippets (never wrap/reformat unchanged lines and omit the 'N | ' line-number prefixes).",
+  );
+
+  return redactSecrets(details.join("\n"));
+}
+
 function buildPass2UserPrompt(
   context: ParsedDiagnosisContext,
   pass1: Pass1VerificationResult,
   budget: Required<DiagnosisPromptBudget>,
+  retryError?: PatchApplyError,
 ): string {
   const pass1Summary = [
     "Pass 1 Verification Findings:",
@@ -440,13 +483,157 @@ function buildPass2UserPrompt(
     `Suspected Files: ${pass1.suspectedFiles.length > 0 ? pass1.suspectedFiles.join(", ") : "none listed"}`,
   ].join("\n");
 
-  const body = [
+  const parts = [
     "Generate a minimal unified diff and plain-English summary to fix the confirmed code bug below.",
-    pass1Summary,
-    buildContextSection(context, budget),
-  ].join("\n\n");
+    "Source snippets below are prefixed with 1-indexed line numbers ('N | ') for accurate @@ hunk headers. Copy all context (' ') and removed ('-') lines verbatim character-for-character without the 'N | ' prefix and without wrapping or reformatting unchanged lines.",
+  ];
 
-  return truncateToBudget(body, budget.maxPromptChars);
+  if (retryError) {
+    parts.push(buildPass2RetryFeedback(retryError));
+  }
+
+  parts.push(pass1Summary, buildContextSection(context, budget, { includeLineNumbers: true }));
+
+  return truncateToBudget(parts.join("\n\n"), budget.maxPromptChars);
+}
+
+interface FilePatchSection {
+  readonly oldPath: string | null;
+  readonly newPath: string | null;
+  readonly text: string;
+}
+
+function splitValidatedDiffIntoFileSections(normalizedDiff: string): FilePatchSection[] {
+  const lines = normalizedDiff.split("\n");
+  const sections: FilePatchSection[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    if (!line.startsWith("--- ")) {
+      index += 1;
+      continue;
+    }
+
+    const startIndex = index;
+    const oldPath = parseHeaderPath(line, "a/");
+    const nextLine = lines[index + 1] ?? "";
+    const newPath = parseHeaderPath(nextLine, "b/");
+    index += 2;
+
+    while (index < lines.length) {
+      const current = lines[index] ?? "";
+      if (current.startsWith("diff --git ") || current.startsWith("--- ")) {
+        break;
+      }
+      index += 1;
+    }
+
+    sections.push({
+      oldPath,
+      newPath,
+      text: lines.slice(startIndex, index).join("\n"),
+    });
+  }
+
+  return sections;
+}
+
+function buildInMemoryFilesForDryRun(
+  fileSnippets: ParsedDiagnosisContext["fileSnippets"],
+): Record<string, string> {
+  const counts = new Map<string, number>();
+  for (const snippet of fileSnippets) {
+    const path = normalizeRepoPath(snippet.path);
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+
+  const files: Record<string, string> = {};
+  for (const snippet of fileSnippets) {
+    const path = normalizeRepoPath(snippet.path);
+    if (counts.get(path) !== 1) {
+      continue;
+    }
+    const normalizedContent = snippet.content.replace(/\r\n/g, "\n");
+    if (snippet.startLine !== undefined && snippet.startLine > 1) {
+      const padding = Array.from({ length: snippet.startLine - 1 }, () => "\0__SNIPPET_PAD__").join(
+        "\n",
+      );
+      files[path] = `${padding}\n${normalizedContent}`;
+    } else {
+      files[path] = normalizedContent;
+    }
+  }
+
+  return files;
+}
+
+type DryRunValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: PatchApplyError };
+
+function dryRunValidateUnifiedDiff(
+  normalizedDiff: string,
+  fileSnippets: ParsedDiagnosisContext["fileSnippets"],
+): DryRunValidationResult {
+  const inMemoryFiles = buildInMemoryFilesForDryRun(fileSnippets);
+  if (Object.keys(inMemoryFiles).length === 0) {
+    return { ok: true };
+  }
+
+  const sections = splitValidatedDiffIntoFileSections(normalizedDiff);
+  const applicableSections = sections.filter(
+    (section) => section.oldPath !== null && Object.hasOwn(inMemoryFiles, section.oldPath),
+  );
+
+  if (applicableSections.length === 0) {
+    return { ok: true };
+  }
+
+  const diffToApply = applicableSections.map((section) => section.text).join("\n");
+
+  try {
+    applyUnifiedDiffToFiles(inMemoryFiles, diffToApply);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof PatchApplyError) {
+      return { ok: false, error };
+    }
+    throw error;
+  }
+}
+
+function validatePass2PatchOutput(
+  pass2Raw: { summary: string; unifiedDiff: string; affectedFiles: string[] },
+  options: RunTwoPassDiagnosisOptions,
+): ValidatedUnifiedDiff {
+  const validatedDiff = validateUnifiedDiff(pass2Raw.unifiedDiff, {
+    allowedSensitivePaths: options.allowedSensitivePaths,
+  });
+
+  const allowedSensitiveSet = new Set(
+    (options.allowedSensitivePaths ?? []).map((entry) => normalizeRepoPath(entry)),
+  );
+  const normalizedAffectedFiles = pass2Raw.affectedFiles.map((filePath) => {
+    const normalized = normalizeRepoPath(filePath);
+    assertAllowedFilePath(normalized, allowedSensitiveSet);
+    return normalized;
+  });
+
+  const declaredSet = new Set(normalizedAffectedFiles);
+  const diffSet = new Set(validatedDiff.affectedFiles);
+
+  if (
+    declaredSet.size !== diffSet.size ||
+    validatedDiff.affectedFiles.some((filePath) => !declaredSet.has(filePath))
+  ) {
+    throw new DiagnosisAiResponseError(
+      "INVALID_DIFF",
+      "Pass 2 affectedFiles does not match the files modified in unifiedDiff.",
+    );
+  }
+
+  return validatedDiff;
 }
 
 /**
@@ -454,6 +641,9 @@ function buildPass2UserPrompt(
  * - Pass 1 verifies whether the incident is a real code bug vs transient blip.
  * - Pass 2 runs ONLY when Pass 1 confirms `isCodeBug === true`, generating a
  *   validated minimal unified diff and plain-English explanation.
+ * - When source file snippets are available for the diff's target files, Pass 2
+ *   dry-run validates the diff in memory with `applyUnifiedDiffToFiles`, retrying
+ *   once with the exact `PatchApplyError` feedback before failing closed.
  */
 export async function runTwoPassDiagnosis(
   rawContext: DiagnosisContext,
@@ -482,48 +672,39 @@ export async function runTwoPassDiagnosis(
     });
   }
 
-  const pass2UserPrompt = buildPass2UserPrompt(context, pass1, budget);
-  const pass2Raw = await deps.ai.runStructuredPrompt({
-    model,
-    systemPrompt: PASS2_SYSTEM_PROMPT,
-    userPrompt: pass2UserPrompt,
-    schema: pass2PatchResultSchema,
-    temperature: 0,
-  });
+  let lastDryRunError: PatchApplyError | undefined;
 
-  const validatedDiff = validateUnifiedDiff(pass2Raw.unifiedDiff, {
-    allowedSensitivePaths: options.allowedSensitivePaths,
-  });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const pass2UserPrompt = buildPass2UserPrompt(context, pass1, budget, lastDryRunError);
+    const pass2Raw = await deps.ai.runStructuredPrompt({
+      model,
+      systemPrompt: PASS2_SYSTEM_PROMPT,
+      userPrompt: pass2UserPrompt,
+      schema: pass2PatchResultSchema,
+      temperature: 0,
+    });
 
-  const allowedSensitiveSet = new Set(
-    (options.allowedSensitivePaths ?? []).map((entry) => normalizeRepoPath(entry)),
-  );
-  const normalizedAffectedFiles = pass2Raw.affectedFiles.map((filePath) => {
-    const normalized = normalizeRepoPath(filePath);
-    assertAllowedFilePath(normalized, allowedSensitiveSet);
-    return normalized;
-  });
+    const validatedDiff = validatePass2PatchOutput(pass2Raw, options);
+    const dryRun = dryRunValidateUnifiedDiff(validatedDiff.normalizedDiff, context.fileSnippets);
 
-  const declaredSet = new Set(normalizedAffectedFiles);
-  const diffSet = new Set(validatedDiff.affectedFiles);
+    if (dryRun.ok) {
+      return twoPassDiagnosisResultSchema.parse({
+        model,
+        pass1,
+        pass2: {
+          summary: pass2Raw.summary,
+          unifiedDiff: validatedDiff.normalizedDiff,
+          affectedFiles: validatedDiff.affectedFiles,
+        },
+      });
+    }
 
-  if (
-    declaredSet.size !== diffSet.size ||
-    validatedDiff.affectedFiles.some((filePath) => !declaredSet.has(filePath))
-  ) {
-    throw new DiagnosisAiResponseError(
-      "INVALID_DIFF",
-      "Pass 2 affectedFiles does not match the files modified in unifiedDiff.",
-    );
+    lastDryRunError = dryRun.error;
   }
 
   return twoPassDiagnosisResultSchema.parse({
     model,
     pass1,
-    pass2: {
-      summary: pass2Raw.summary,
-      unifiedDiff: validatedDiff.normalizedDiff,
-      affectedFiles: validatedDiff.affectedFiles,
-    },
+    skippedPatchReason: `Pass 2 generated a diff that failed dry-run validation after retry: ${lastDryRunError?.message ?? "unknown patch apply error"}`,
   });
 }

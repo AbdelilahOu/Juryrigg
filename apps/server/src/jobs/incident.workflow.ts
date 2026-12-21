@@ -475,7 +475,7 @@ export async function runIncidentWorkflowSteps(
     model: diagnosis.model,
   });
 
-  if (!diagnosis.pass1.isCodeBug) {
+  if (!diagnosis.pass1.isCodeBug || !diagnosis.pass2) {
     await step.do<{ status: "dismissed" }>("mark-dismissed", async () => {
       await updateIncidentStatus(deps.db, loaded.incidentId, "dismissed", now());
       return { status: "dismissed" };
@@ -487,12 +487,13 @@ export async function runIncidentWorkflowSteps(
       incidentId: loaded.incidentId,
       workflowInstanceId: deps.workflowInstanceId,
       status: "dismissed",
+      ...(diagnosis.skippedPatchReason ? { skippedPatchReason: diagnosis.skippedPatchReason } : {}),
     });
 
     return {
       incidentId: loaded.incidentId,
       diagnosisId,
-      isCodeBug: false,
+      isCodeBug: diagnosis.pass1.isCodeBug,
       status: "dismissed",
       filesReadCount: inspection.filesReadCount,
       estimatedOps: inspection.estimatedOps,
