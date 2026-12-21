@@ -1,5 +1,10 @@
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+}
+
 body {
-  @apply bg-neutral-950 text-neutral-100;
+  @apply bg-neutral-950 text-neutral-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-100;
 }
