@@ -232,6 +232,27 @@ function assertSafeRelativePath(rawPath: string): string {
   return rawPath;
 }
 
+function isDiffSectionHeader(lines: readonly string[], index: number): boolean {
+  const line = lines[index];
+  if (line === undefined) {
+    return false;
+  }
+
+  return (
+    line.startsWith("@@ ") ||
+    line.startsWith("diff --git ") ||
+    (line.startsWith("--- ") && (lines[index + 1]?.startsWith("+++ ") ?? false)) ||
+    line.startsWith("index ") ||
+    line.startsWith("new file mode ") ||
+    line.startsWith("deleted file mode ") ||
+    line.startsWith("old mode ") ||
+    line.startsWith("new mode ") ||
+    line.startsWith("similarity index ") ||
+    line.startsWith("rename from ") ||
+    line.startsWith("rename to ")
+  );
+}
+
 function parseUnifiedDiff(unifiedDiff: string): ParsedFilePatch[] {
   const normalized = unifiedDiff.replace(/\r\n/g, "\n");
   if (normalized.trim().length === 0) {
@@ -316,16 +337,16 @@ function parseUnifiedDiff(unifiedDiff: string): ParsedFilePatch[] {
       }
 
       const oldStart = Number.parseInt(match[1]!, 10);
-      const oldCount = match[2] !== undefined ? Number.parseInt(match[2], 10) : 1;
       const newStart = Number.parseInt(match[3]!, 10);
-      const newCount = match[4] !== undefined ? Number.parseInt(match[4], 10) : 1;
       i += 1;
 
       const hunkLines: ParsedHunkLine[] = [];
       let seenOld = 0;
       let seenNew = 0;
 
-      while (i < lines.length && (seenOld < oldCount || seenNew < newCount)) {
+      // Derive old/new counts directly from the hunk body so inaccurate LLM hunk
+      // headers (e.g. off-by-one counts) are tolerated while still validating each line.
+      while (i < lines.length) {
         const bodyLine = lines[i] ?? "";
 
         if (bodyLine === NO_NEWLINE_MARKER) {
@@ -338,6 +359,29 @@ function parseUnifiedDiff(unifiedDiff: string): ParsedFilePatch[] {
             );
           }
           prev.noNewlineAtEof = true;
+          i += 1;
+          continue;
+        }
+
+        if (isDiffSectionHeader(lines, i)) {
+          break;
+        }
+
+        if (bodyLine.length === 0) {
+          let lookahead = i + 1;
+          while (lookahead < lines.length && lines[lookahead] === "") {
+            lookahead += 1;
+          }
+          if (lookahead >= lines.length || isDiffSectionHeader(lines, lookahead)) {
+            // Trailing blank separator line(s) between hunks, between files, or at EOF.
+            i = lookahead;
+            break;
+          }
+
+          // Blank line inside a hunk body whose leading space was stripped.
+          hunkLines.push({ kind: "context", text: "", noNewlineAtEof: false });
+          seenOld += 1;
+          seenNew += 1;
           i += 1;
           continue;
         }
@@ -365,28 +409,24 @@ function parseUnifiedDiff(unifiedDiff: string): ParsedFilePatch[] {
         }
       }
 
-      // Consume trailing "\ No newline at end of file" right after the final hunk line.
-      if (i < lines.length && lines[i] === NO_NEWLINE_MARKER) {
-        const prev = hunkLines[hunkLines.length - 1];
-        if (prev) {
-          prev.noNewlineAtEof = true;
-        }
-        i += 1;
-      }
-
-      if (seenOld !== oldCount || seenNew !== newCount) {
+      if (hunkLines.length === 0) {
         throw new PatchApplyError(
           "INVALID_DIFF_FORMAT",
-          `Hunk line count mismatch for ${newPath ?? oldPath}: expected -${oldCount}/+${newCount}, got -${seenOld}/+${seenNew}`,
+          `Hunk #${hunks.length + 1} for ${newPath ?? oldPath} contains no lines`,
           {
             filePath: newPath ?? oldPath ?? undefined,
             hunkIndex: hunks.length,
-            details: { expectedOld: oldCount, expectedNew: newCount, seenOld, seenNew },
           },
         );
       }
 
-      hunks.push({ oldStart, oldCount, newStart, newCount, lines: hunkLines });
+      hunks.push({
+        oldStart,
+        oldCount: seenOld,
+        newStart,
+        newCount: seenNew,
+        lines: hunkLines,
+      });
     }
 
     if (hunks.length === 0) {
@@ -416,6 +456,102 @@ function splitContentLines(content: string): { lines: string[]; hasTrailingNewli
   return { lines: trimmed.split("\n"), hasTrailingNewline };
 }
 
+function extractExpectedOldLines(hunkLines: readonly ParsedHunkLine[]): string[] {
+  const expected: string[] = [];
+  for (const line of hunkLines) {
+    if (line.kind === "context" || line.kind === "remove") {
+      expected.push(line.text);
+    }
+  }
+  return expected;
+}
+
+function trimTrailingEmptyContextLines(hunkLines: readonly ParsedHunkLine[]): ParsedHunkLine[] {
+  let end = hunkLines.length;
+  while (end > 0) {
+    const line = hunkLines[end - 1]!;
+    if (line.kind === "context" && line.text === "" && !line.noNewlineAtEof) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return end === hunkLines.length ? [...hunkLines] : hunkLines.slice(0, end);
+}
+
+function matchesExpectedLinesAt(
+  originalLines: readonly string[],
+  startIndex: number,
+  expectedOldLines: readonly string[],
+): boolean {
+  if (startIndex < 0 || startIndex + expectedOldLines.length > originalLines.length) {
+    return false;
+  }
+  for (let offset = 0; offset < expectedOldLines.length; offset += 1) {
+    if (originalLines[startIndex + offset] !== expectedOldLines[offset]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+type HunkMatchResult =
+  | { readonly status: "matched"; readonly startIndex: number }
+  | { readonly status: "none" }
+  | {
+      readonly status: "ambiguous";
+      readonly distance: number;
+      readonly candidates: readonly [number, number];
+    };
+
+function findUniqueClosestHunkMatch(
+  originalLines: readonly string[],
+  expectedOldLines: readonly string[],
+  targetStartIndex: number,
+  minStartIndex: number,
+): HunkMatchResult {
+  const maxStartIndex = originalLines.length - expectedOldLines.length;
+  if (maxStartIndex < minStartIndex) {
+    return { status: "none" };
+  }
+
+  if (
+    targetStartIndex >= minStartIndex &&
+    targetStartIndex <= maxStartIndex &&
+    matchesExpectedLinesAt(originalLines, targetStartIndex, expectedOldLines)
+  ) {
+    return { status: "matched", startIndex: targetStartIndex };
+  }
+
+  const maxDistance = Math.max(targetStartIndex - minStartIndex, maxStartIndex - targetStartIndex);
+
+  for (let distance = 1; distance <= maxDistance; distance += 1) {
+    const before = targetStartIndex - distance;
+    const after = targetStartIndex + distance;
+
+    const beforeMatches =
+      before >= minStartIndex &&
+      before <= maxStartIndex &&
+      matchesExpectedLinesAt(originalLines, before, expectedOldLines);
+    const afterMatches =
+      after >= minStartIndex &&
+      after <= maxStartIndex &&
+      matchesExpectedLinesAt(originalLines, after, expectedOldLines);
+
+    if (beforeMatches && afterMatches) {
+      return { status: "ambiguous", distance, candidates: [before, after] };
+    }
+    if (beforeMatches) {
+      return { status: "matched", startIndex: before };
+    }
+    if (afterMatches) {
+      return { status: "matched", startIndex: after };
+    }
+  }
+
+  return { status: "none" };
+}
+
 function applyHunksToLines(
   filePath: string,
   originalLines: string[],
@@ -425,61 +561,114 @@ function applyHunksToLines(
 ): string {
   const outputLines: string[] = [];
   let cursor = 0; // 0-based index into originalLines
+  let lastOffset = 0; // line offset carried from the previous matched hunk
   let outputHasTrailingNewline = isNewFile ? true : originalHasTrailingNewline;
   let lastHunkTouchedEof = false;
 
   for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex += 1) {
     const hunk = hunks[hunkIndex]!;
-    const expectedStartIndex = hunk.oldCount === 0 ? Math.max(0, hunk.oldStart) : hunk.oldStart - 1;
+    const expectedOldLines = extractExpectedOldLines(hunk.lines);
+    const expectedStartIndex =
+      expectedOldLines.length === 0 ? Math.max(0, hunk.oldStart) : Math.max(0, hunk.oldStart - 1);
+    const targetStartIndex = expectedStartIndex + lastOffset;
 
-    if (expectedStartIndex < cursor) {
-      throw new PatchApplyError(
-        "INVALID_DIFF_FORMAT",
-        `Overlapping or out-of-order hunk #${hunkIndex + 1} in ${filePath}`,
-        { filePath, hunkIndex, lineNumber: hunk.oldStart },
-      );
-    }
+    let matchedStartIndex: number;
+    let effectiveLines: readonly ParsedHunkLine[] = hunk.lines;
 
-    if (expectedStartIndex > originalLines.length) {
-      throw new PatchApplyError(
-        "CONTEXT_MISMATCH",
-        `Hunk #${hunkIndex + 1} starts at line ${hunk.oldStart}, beyond end of ${filePath} (${originalLines.length} lines)`,
-        { filePath, hunkIndex, lineNumber: hunk.oldStart },
+    if (expectedOldLines.length === 0) {
+      if (targetStartIndex < cursor) {
+        throw new PatchApplyError(
+          "INVALID_DIFF_FORMAT",
+          `Overlapping or out-of-order hunk #${hunkIndex + 1} in ${filePath}`,
+          { filePath, hunkIndex, lineNumber: hunk.oldStart },
+        );
+      }
+
+      if (targetStartIndex > originalLines.length) {
+        throw new PatchApplyError(
+          "CONTEXT_MISMATCH",
+          `Hunk #${hunkIndex + 1} starts at line ${targetStartIndex + 1}, beyond end of ${filePath} (${originalLines.length} lines)`,
+          { filePath, hunkIndex, lineNumber: targetStartIndex + 1 },
+        );
+      }
+
+      matchedStartIndex = targetStartIndex;
+    } else {
+      let match = findUniqueClosestHunkMatch(
+        originalLines,
+        expectedOldLines,
+        targetStartIndex,
+        cursor,
       );
+
+      if (match.status === "none") {
+        const trimmedLines = trimTrailingEmptyContextLines(hunk.lines);
+        if (trimmedLines.length < hunk.lines.length) {
+          const trimmedExpectedOldLines = extractExpectedOldLines(trimmedLines);
+          if (trimmedExpectedOldLines.length > 0) {
+            const trimmedMatch = findUniqueClosestHunkMatch(
+              originalLines,
+              trimmedExpectedOldLines,
+              targetStartIndex,
+              cursor,
+            );
+            if (trimmedMatch.status !== "none") {
+              match = trimmedMatch;
+              effectiveLines = trimmedLines;
+            }
+          }
+        }
+      }
+
+      if (match.status === "ambiguous") {
+        const [firstCandidate, secondCandidate] = match.candidates;
+        throw new PatchApplyError(
+          "CONTEXT_MISMATCH",
+          `Ambiguous hunk #${hunkIndex + 1} match in ${filePath}: equally close matches at lines ${firstCandidate + 1} and ${secondCandidate + 1} (offset ±${match.distance} from expected line ${targetStartIndex + 1})`,
+          {
+            filePath,
+            hunkIndex,
+            lineNumber: Math.max(1, targetStartIndex + 1),
+            details: {
+              expectedStartLine: targetStartIndex + 1,
+              distance: match.distance,
+              candidateLines: [firstCandidate + 1, secondCandidate + 1],
+            },
+          },
+        );
+      }
+
+      if (match.status === "none") {
+        throw new PatchApplyError(
+          "CONTEXT_MISMATCH",
+          `Context mismatch in ${filePath} for hunk #${hunkIndex + 1} near line ${Math.max(1, targetStartIndex + 1)}: no matching context found`,
+          {
+            filePath,
+            hunkIndex,
+            lineNumber: Math.max(1, targetStartIndex + 1),
+            details: {
+              expectedStartLine: targetStartIndex + 1,
+              expectedOldLines,
+            },
+          },
+        );
+      }
+
+      matchedStartIndex = match.startIndex;
+      lastOffset = matchedStartIndex - expectedStartIndex;
     }
 
     // Copy untouched original lines before this hunk.
-    while (cursor < expectedStartIndex) {
+    while (cursor < matchedStartIndex) {
       outputLines.push(originalLines[cursor]!);
       cursor += 1;
     }
 
     let lastOutputLineInHunk: ParsedHunkLine | undefined;
 
-    for (const hunkLine of hunk.lines) {
+    for (const hunkLine of effectiveLines) {
       if (hunkLine.kind === "context" || hunkLine.kind === "remove") {
-        if (cursor >= originalLines.length) {
-          throw new PatchApplyError(
-            "CONTEXT_MISMATCH",
-            `Context mismatch in ${filePath} at line ${cursor + 1}: reached end of file`,
-            { filePath, hunkIndex, lineNumber: cursor + 1 },
-          );
-        }
-
         const actualLine = originalLines[cursor]!;
-        if (actualLine !== hunkLine.text) {
-          throw new PatchApplyError(
-            "CONTEXT_MISMATCH",
-            `Context mismatch in ${filePath} at line ${cursor + 1}: expected ${JSON.stringify(hunkLine.text)}, found ${JSON.stringify(actualLine)}`,
-            {
-              filePath,
-              hunkIndex,
-              lineNumber: cursor + 1,
-              details: { expected: hunkLine.text, actual: actualLine },
-            },
-          );
-        }
-
         if (hunkLine.kind === "context") {
           outputLines.push(actualLine);
           lastOutputLineInHunk = hunkLine;
