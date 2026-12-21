@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createGitHubAdapter, GitHubAdapterError } from "./github";
+import {
+  cleanGitHubActionsLog,
+  createGitHubAdapter,
+  extractFailedCheckLogExcerpt,
+  GitHubAdapterError,
+} from "./github";
 
 const FAKE_TOKEN = "ghp_test_token_do_not_leak_000000";
 
@@ -210,5 +215,218 @@ describe("GitHub PR REST adapter", () => {
     expect(netErr.code).toBe("GITHUB_NETWORK_ERROR");
     expect(netErr.message).not.toContain(FAKE_TOKEN);
     expect(netErr.message).toContain("[REDACTED]");
+  });
+});
+
+describe("GitHub Actions failed check-run log fetcher", () => {
+  it("fetches failed check run logs via 302 redirect without forwarding Authorization, strips ANSI/timestamps, and extracts error window without post-job cleanup", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const esc = String.fromCharCode(0x1b);
+    const rawLog = [
+      "2026-12-21T20:10:00.1234567Z ##[group]Run bun run build",
+      "2026-12-21T20:10:01.0000000Z building apps/server...",
+      `2026-12-21T20:10:02.4567890Z ${esc}[31msrc/checkout.ts(14,12): error TS2339: Property 'total' does not exist on type 'Order | undefined'.${esc}[0m`,
+      "2026-12-21T20:10:02.5000000Z ##[error]Process completed with exit code 2.",
+      "2026-12-21T20:10:03.0000000Z Post job cleanup.",
+      "2026-12-21T20:10:03.1000000Z ##[group]Post Run actions/checkout@v4",
+      "2026-12-21T20:10:04.0000000Z Cleaning up orphan processes",
+    ].join("\n");
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init });
+
+      if (url.endsWith("/commits/deadbeef1234/check-runs?status=completed")) {
+        return new Response(
+          JSON.stringify({
+            check_runs: [
+              { id: 101, conclusion: "success" },
+              { id: 202, conclusion: "failure" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url.endsWith("/actions/jobs/202/logs")) {
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://pipelines.actions.githubusercontent.test/signed-log?sig=abc",
+          },
+        });
+      }
+
+      if (url === "https://pipelines.actions.githubusercontent.test/signed-log?sig=abc") {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("authorization")).toBeNull();
+        return new Response(rawLog, { status: 200 });
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    const adapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: fetchMock,
+    });
+
+    const excerpt = await adapter.fetchFailedCheckLogs({
+      owner: "acme",
+      repo: "demo",
+      commitSha: "deadbeef1234",
+    });
+
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.url).toBe(
+      "https://api.github.com/repos/acme/demo/commits/deadbeef1234/check-runs?status=completed",
+    );
+    expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/demo/actions/jobs/202/logs");
+    expect(calls[2]?.url).toBe(
+      "https://pipelines.actions.githubusercontent.test/signed-log?sig=abc",
+    );
+
+    expect(excerpt).not.toBeNull();
+    expect(excerpt).toContain("src/checkout.ts(14,12): error TS2339");
+    expect(excerpt).toContain("##[error]Process completed with exit code 2.");
+    expect(excerpt).not.toContain(esc);
+    expect(excerpt).not.toContain("2026-12-21T20:10:");
+    expect(excerpt).not.toContain("Post job cleanup.");
+    expect(excerpt).not.toContain("Post Run actions/checkout@v4");
+    expect(excerpt).not.toContain("Cleaning up orphan processes");
+  });
+
+  it("matches timed_out check runs as failed runs", async () => {
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/check-runs?")) {
+        return new Response(
+          JSON.stringify({ check_runs: [{ id: 303, conclusion: "timed_out" }] }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/actions/jobs/303/logs")) {
+        return new Response("2026-12-21T20:10:02Z TypeError: Cannot read properties of undefined", {
+          status: 200,
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const adapter = createGitHubAdapter({ token: FAKE_TOKEN, fetchImpl: fetchMock });
+    const excerpt = await adapter.fetchFailedCheckLogs({
+      owner: "acme",
+      repo: "demo",
+      commitSha: "abc123",
+    });
+
+    expect(excerpt).toBe("TypeError: Cannot read properties of undefined");
+  });
+
+  it("falls back to last non-cleanup lines when no error marker matches and caps output at 8,000 chars", () => {
+    const noMarkerLog = [
+      "2026-12-21T20:10:00Z step 1 ok",
+      "2026-12-21T20:10:01Z custom build script failed silently",
+      "2026-12-21T20:10:02Z Post Checkout",
+      "2026-12-21T20:10:03Z Cleaning up orphan processes",
+    ].join("\n");
+
+    const fallback = extractFailedCheckLogExcerpt(noMarkerLog);
+    expect(fallback).toContain("custom build script failed silently");
+    expect(fallback).not.toContain("Post Checkout");
+    expect(fallback).not.toContain("Cleaning up orphan processes");
+
+    const hugeErrorLog = [
+      "SyntaxError: Unexpected token",
+      ...Array.from({ length: 400 }, (_, i) => `context-line-${i}-${"x".repeat(40)}`),
+      "##[error]Process completed with exit code 1.",
+    ].join("\n");
+
+    const capped = extractFailedCheckLogExcerpt(hugeErrorLog);
+    expect(capped).not.toBeNull();
+    expect(capped!.length).toBeLessThanOrEqual(8_000);
+    expect(capped).toContain("##[error]Process completed with exit code 1.");
+
+    const cleaned = cleanGitHubActionsLog(
+      `2026-12-21T20:10:00.000Z ${String.fromCharCode(0x1b)}[32mhello${String.fromCharCode(0x1b)}[0m\r\n`,
+    );
+    expect(cleaned).toBe("hello\n");
+  });
+
+  it("fails soft (returns null) on missing token, no failed check runs, 403/404, or network errors", async () => {
+    const noTokenAdapter = createGitHubAdapter({
+      token: "",
+      fetchImpl: async () => {
+        throw new Error("should not call fetch");
+      },
+    });
+    expect(
+      await noTokenAdapter.fetchFailedCheckLogs({
+        owner: "acme",
+        repo: "demo",
+        commitSha: "abc123",
+      }),
+    ).toBeNull();
+
+    const noFailedRunAdapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ check_runs: [{ id: 1, conclusion: "success" }] }), {
+          status: 200,
+        }),
+    });
+    expect(
+      await noFailedRunAdapter.fetchFailedCheckLogs({
+        owner: "acme",
+        repo: "demo",
+        commitSha: "abc123",
+      }),
+    ).toBeNull();
+
+    const forbiddenAdapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () => new Response("Forbidden", { status: 403 }),
+    });
+    expect(
+      await forbiddenAdapter.fetchFailedCheckLogs({
+        owner: "acme",
+        repo: "demo",
+        commitSha: "abc123",
+      }),
+    ).toBeNull();
+
+    const missingLogAdapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async (input) => {
+        if (String(input).includes("/check-runs?")) {
+          return new Response(JSON.stringify({ check_runs: [{ id: 55, conclusion: "failure" }] }), {
+            status: 200,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+    expect(
+      await missingLogAdapter.fetchFailedCheckLogs({
+        owner: "acme",
+        repo: "demo",
+        commitSha: "abc123",
+      }),
+    ).toBeNull();
+
+    const networkErrorAdapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () => {
+        throw new Error("ECONNRESET");
+      },
+    });
+    expect(
+      await networkErrorAdapter.fetchFailedCheckLogs({
+        owner: "acme",
+        repo: "demo",
+        commitSha: "abc123",
+      }),
+    ).toBeNull();
   });
 });

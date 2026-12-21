@@ -4,6 +4,10 @@ import { log } from "evlog";
 const DEFAULT_MAX_IMPORT_POLL_ATTEMPTS = 5;
 const DEFAULT_IMPORT_POLL_DELAY_MS = 250;
 const MAX_IMPORT_POLL_DELAY_MS = 2_000;
+const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
+const GITHUB_API_VERSION = "2022-11-28";
+const GITHUB_RAW_ACCEPT_HEADER = "application/vnd.github.raw+json";
+const GITHUB_USER_AGENT = "Juryrigg";
 
 export type ArtifactsAdapterErrorCode =
   | "ARTIFACTS_UNCONFIGURED"
@@ -96,6 +100,16 @@ export interface ArtifactsAdapterOptions extends ArtifactsImportOptions {
    * Defaults to `${owner}--${repo}`.
    */
   resolveRepoName?: (repoRef: ArtifactRepoRef) => string;
+  /**
+   * Optional GitHub REST API base URL for PR-branch raw file fallback.
+   * Defaults to `"https://api.github.com"`.
+   */
+  githubApiBaseUrl?: string;
+  /**
+   * Injectable `fetch` implementation for deterministic unit testing of the
+   * GitHub Contents API fallback.
+   */
+  fetchImpl?: typeof fetch;
 }
 
 export interface EnsureArtifactsRepoTarget {
@@ -286,11 +300,84 @@ export async function ensureArtifactsRepoHandle<THandle>(
   }
 }
 
+function encodeGitHubContentsPath(filePath: string): string {
+  return filePath
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+async function readFileFromGitHubContents(
+  repoRef: ArtifactRepoRef,
+  filePath: string,
+  githubToken: string,
+  apiBaseUrl: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const encodedPath = encodeGitHubContentsPath(filePath);
+  if (!encodedPath) {
+    return null;
+  }
+
+  const baseUrl = apiBaseUrl.replace(/\/+$/, "");
+  const url = `${baseUrl}/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(repoRef.ref)}`;
+
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: GITHUB_RAW_ACCEPT_HEADER,
+        "X-GitHub-Api-Version": GITHUB_API_VERSION,
+        "User-Agent": GITHUB_USER_AGENT,
+      },
+    });
+
+    if (!response.ok) {
+      log.info({
+        adapter: "artifacts",
+        event: "artifacts_github_contents_fallback_miss",
+        owner: repoRef.owner,
+        repo: repoRef.repo,
+        ref: repoRef.ref,
+        path: filePath,
+        status: response.status,
+      });
+      return null;
+    }
+
+    log.info({
+      adapter: "artifacts",
+      event: "artifacts_github_contents_fallback_hit",
+      owner: repoRef.owner,
+      repo: repoRef.repo,
+      ref: repoRef.ref,
+      path: filePath,
+    });
+    return await response.text();
+  } catch {
+    log.info({
+      adapter: "artifacts",
+      event: "artifacts_github_contents_fallback_error",
+      owner: repoRef.owner,
+      repo: repoRef.repo,
+      ref: repoRef.ref,
+      path: filePath,
+    });
+    return null;
+  }
+}
+
 /**
  * Wraps the Cloudflare `ARTIFACTS` binding into the strictly read-only
  * `ArtifactsReaderPort` using only `repo.readFile()` (0.01 weighted ops/read;
  * never clones, forks, or mints tokens per ADR-005). When a repository is not
  * yet present in Artifacts, imports it on demand from GitHub before reading.
+ * When `repo.readFile({ ref, path })` returns `null` / `NOT_FOUND` (e.g. a PR
+ * branch commit not mirrored on `main`) and `githubToken` is configured, falls
+ * back to the GitHub Contents raw API.
  */
 export function createArtifactsReaderAdapter(
   binding: ArtifactsReadOnlyBinding | null | undefined,
@@ -298,6 +385,9 @@ export function createArtifactsReaderAdapter(
 ): ArtifactsReaderPort {
   const onUnconfigured = options.onUnconfigured ?? "empty";
   const resolveRepoName = options.resolveRepoName ?? formatArtifactsRepoName;
+  const normalizedGitHubToken = options.githubToken?.trim() || undefined;
+  const githubApiBaseUrl = options.githubApiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
   if (!binding) {
     return {
@@ -335,23 +425,38 @@ export function createArtifactsReaderAdapter(
         throw error;
       }
 
+      let foundContent: string | null = null;
       try {
         const blob = await repo.readFile({
           ref: repoRef.ref,
           path: filePath,
         });
-        if (!blob) {
-          return null;
+        if (blob) {
+          foundContent = await blob.text();
         }
-        return await blob.text();
       } catch (error) {
-        if (getArtifactsErrorCode(error) === "NOT_FOUND") {
-          return null;
+        if (getArtifactsErrorCode(error) !== "NOT_FOUND") {
+          throw error;
         }
-        throw error;
       } finally {
         repo[Symbol.dispose]?.();
       }
+
+      if (foundContent !== null) {
+        return foundContent;
+      }
+
+      if (normalizedGitHubToken) {
+        return readFileFromGitHubContents(
+          repoRef,
+          filePath,
+          normalizedGitHubToken,
+          githubApiBaseUrl,
+          fetchImpl,
+        );
+      }
+
+      return null;
     },
   };
 }
