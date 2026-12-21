@@ -24,8 +24,13 @@ export const email = Cloudflare.Email.SendEmail("EMAIL", {
   allowedSenderAddresses: ["contact@ar7al.dev"],
 });
 
+export const artifacts = Cloudflare.Artifacts.Namespace("repos", {
+  namespace: "juryrigg-repos",
+});
+
 export const server = Cloudflare.Worker("server", {
   main: "../../apps/server/src/index.ts",
+  domain: "api.juryrigg.ar7al.dev",
   compatibility: {
     flags: ["nodejs_compat"],
   },
@@ -34,6 +39,8 @@ export const server = Cloudflare.Worker("server", {
     DEDUP_KV: dedupKv,
     INCIDENT_WORKFLOW: incidentWorkflow,
     EMAIL: email,
+    AI: Cloudflare.Workers.AI(),
+    ARTIFACTS: artifacts,
     CORS_ORIGIN: Config.String("CORS_ORIGIN"),
     BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
     BETTER_AUTH_URL: Cloudflare.Worker.URL,
@@ -71,6 +78,7 @@ export default Alchemy.Stack(
     const serverWorker = yield* server;
     const webWorker = yield* Cloudflare.Website.Vite("web", {
       rootDir: "../../apps/web",
+      domain: "juryrigg.ar7al.dev",
       compatibility: {
         flags: ["nodejs_compat", "global_fetch_strictly_public"],
       },
