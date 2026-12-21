@@ -232,12 +232,14 @@ export function createArtifactsWorkspaceAdapter(
         throw mapArtifactsError("get", error);
       }
 
+      const forkOptions = {
+        description: input.description,
+        readOnly: false,
+        defaultBranchOnly: input.defaultBranchOnly ?? true,
+      };
+
       try {
-        const result = await sourceRepo.fork(targetRepoName, {
-          description: input.description,
-          readOnly: false,
-          defaultBranchOnly: input.defaultBranchOnly ?? true,
-        });
+        const result = await sourceRepo.fork(targetRepoName, forkOptions);
 
         return {
           id: result.id,
@@ -246,7 +248,29 @@ export function createArtifactsWorkspaceAdapter(
           remote: result.remote,
         };
       } catch (error) {
-        throw mapArtifactsError("fork", error);
+        if (getArtifactsErrorCode(error) !== "ALREADY_EXISTS") {
+          throw mapArtifactsError("fork", error);
+        }
+
+        try {
+          await workspaceBinding.delete(targetRepoName);
+        } catch (deleteError) {
+          if (getArtifactsErrorCode(deleteError) !== "NOT_FOUND") {
+            throw mapArtifactsError("delete", deleteError);
+          }
+        }
+
+        try {
+          const retried = await sourceRepo.fork(targetRepoName, forkOptions);
+          return {
+            id: retried.id,
+            name: retried.name,
+            defaultBranch: retried.defaultBranch,
+            remote: retried.remote,
+          };
+        } catch (retryError) {
+          throw mapArtifactsError("fork", retryError);
+        }
       } finally {
         sourceRepo[Symbol.dispose]?.();
       }

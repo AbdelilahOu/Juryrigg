@@ -782,9 +782,18 @@ export function createWorkflowPatchingDeps(
       const runtime = createIsomorphicGitRuntime({
         maxRepoBytes: input.maxTreeBytes,
       });
+      const pushUrl = input.pushUrl;
+      const pushToken = input.pushToken ?? env.GITHUB_TOKEN;
       const pushed = await runtime.applyPatchAndPush({
         remoteUrl: input.cloneUrl,
         authToken: input.gitToken,
+        ...(pushUrl
+          ? {
+              pushUrl,
+              pushToken: pushToken ?? "",
+              pushUsername: input.pushUsername ?? "x-access-token",
+            }
+          : {}),
         baseBranch: input.baseBranch,
         targetBranch: input.targetBranch,
         unifiedDiff: input.unifiedDiff,

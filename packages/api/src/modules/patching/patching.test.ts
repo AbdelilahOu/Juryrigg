@@ -723,9 +723,10 @@ describe("executeApprovedPatch", () => {
     expect(artifacts.deletions).toHaveLength(1);
     expect(artifacts.activeRepos.size).toBe(0);
 
-    // ADR-008: ?expires= stripped before Git Smart HTTP auth.
+    // ADR-008: ?expires= stripped before Git Smart HTTP auth, and pushUrl targets GitHub.
     expect(gitRuntime.calls).toHaveLength(1);
     expect(gitRuntime.calls[0]?.gitToken).toBe("art_secret_token_xyz");
+    expect(gitRuntime.calls[0]?.pushUrl).toBe("https://github.com/acme-org/worker-api.git");
     expect(gitRuntime.calls[0]?.targetBranch).toBe(expectedBranch);
     expect(gitRuntime.pushedCommits).toHaveLength(1);
     expect(gitRuntime.getFiles()["src/handler.ts"]).toContain('return "empty";');

@@ -17,6 +17,11 @@ export interface ExecuteApprovedPatchDeps {
   readonly artifacts: ArtifactsWorkspacePort;
   readonly gitRuntime: GitPatchRuntime;
   readonly github: GitHubPullRequestPort;
+  readonly pushToken?: string;
+}
+
+export function buildGitHubPushUrl(owner: string, repo: string): string {
+  return `https://github.com/${owner}/${repo}.git`;
 }
 
 function toShortSlug(raw: string, maxLen = 12): string {
@@ -103,9 +108,14 @@ export async function executeApprovedPatch(
     const commitMessage = `${commitTitle}\n\n${parsed.diagnosisSummary}\n\nIncident: ${parsed.incidentId}`;
     const author = parsed.author ?? DEFAULT_PATCH_AUTHOR;
 
+    const pushUrl = buildGitHubPushUrl(parsed.owner, parsed.repo);
     const rawCommitInfo = await deps.gitRuntime.applyCommitAndPush({
       cloneUrl: fork.cloneUrl,
       gitToken,
+      pushUrl,
+      ...(deps.pushToken !== undefined
+        ? { pushToken: deps.pushToken, pushUsername: "x-access-token" }
+        : {}),
       baseBranch: parsed.baseBranch,
       targetBranch,
       unifiedDiff: parsed.unifiedDiff,
