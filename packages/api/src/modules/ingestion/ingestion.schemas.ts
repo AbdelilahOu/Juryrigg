@@ -24,7 +24,7 @@ export const cloudflareOutcomeSchema = z.enum([
 
 export type CloudflareOutcome = z.infer<typeof cloudflareOutcomeSchema>;
 
-export const cloudflareExceptionSchema = z.strictObject({
+export const cloudflareExceptionSchema = z.object({
   name: z.string().min(1),
   message: z.string().min(1),
   stack: z.string().min(1).optional(),
@@ -33,7 +33,7 @@ export const cloudflareExceptionSchema = z.strictObject({
 
 export type CloudflareException = z.infer<typeof cloudflareExceptionSchema>;
 
-export const cloudflareLogEntrySchema = z.strictObject({
+export const cloudflareLogEntrySchema = z.object({
   level: z.enum(["debug", "info", "log", "warn", "error"]),
   message: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).min(1),
   timestampMs: z.number().int().nonnegative(),
@@ -41,7 +41,7 @@ export const cloudflareLogEntrySchema = z.strictObject({
 
 export type CloudflareLogEntry = z.infer<typeof cloudflareLogEntrySchema>;
 
-export const cloudflareScriptVersionSchema = z.strictObject({
+export const cloudflareScriptVersionSchema = z.object({
   id: z.string().min(1),
   tag: z.string().min(1).optional(),
   message: z.string().optional(),
@@ -49,15 +49,15 @@ export const cloudflareScriptVersionSchema = z.strictObject({
 
 export type CloudflareScriptVersion = z.infer<typeof cloudflareScriptVersionSchema>;
 
-export const cloudflareHttpEventSchema = z.strictObject({
+export const cloudflareHttpEventSchema = z.object({
   request: z
-    .strictObject({
+    .object({
       method: z.string().min(1).optional(),
       url: z.string().min(1).optional(),
     })
     .optional(),
   response: z
-    .strictObject({
+    .object({
       status: z.number().int().min(100).max(599),
     })
     .optional(),
@@ -65,7 +65,7 @@ export const cloudflareHttpEventSchema = z.strictObject({
 
 export type CloudflareHttpEvent = z.infer<typeof cloudflareHttpEventSchema>;
 
-export const cloudflareLogpushEventSchema = z.strictObject({
+export const cloudflareLogpushEventSchema = z.object({
   scriptName: z.string().min(1),
   outcome: cloudflareOutcomeSchema,
   eventTimestampMs: z.number().int().nonnegative(),
@@ -81,36 +81,36 @@ export const cloudflareLogpushEventSchema = z.strictObject({
 
 export type CloudflareLogpushEvent = z.infer<typeof cloudflareLogpushEventSchema>;
 
-export const githubRepositorySchema = z.strictObject({
+export const githubRepositorySchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),
   full_name: z.string().min(1),
-  owner: z.strictObject({
+  owner: z.object({
     login: z.string().min(1),
   }),
-  default_branch: z.string().min(1).optional(),
-  html_url: z.string().url().optional(),
+  default_branch: z.string().min(1).nullish(),
+  html_url: z.string().url().nullish(),
 });
 
 export type GitHubRepository = z.infer<typeof githubRepositorySchema>;
 
-export const githubPullRequestRefSchema = z.strictObject({
+export const githubPullRequestRefSchema = z.object({
   sha: commitShaSchema,
   ref: z.string().min(1),
 });
 
-export const githubPullRequestWebhookSchema = z.strictObject({
+export const githubPullRequestWebhookSchema = z.object({
   action: z.string().min(1),
   number: z.number().int().positive(),
-  pull_request: z.strictObject({
+  pull_request: z.object({
     number: z.number().int().positive(),
     title: z.string().min(1),
     state: z.enum(["open", "closed"]),
-    draft: z.boolean().optional(),
-    body: z.string().nullable().optional(),
-    html_url: z.string().url().optional(),
-    updated_at: z.iso.datetime({ offset: true }).optional(),
-    created_at: z.iso.datetime({ offset: true }).optional(),
+    draft: z.boolean().nullish(),
+    body: z.string().nullish(),
+    html_url: z.string().url().nullish(),
+    updated_at: z.iso.datetime({ offset: true }).nullish(),
+    created_at: z.iso.datetime({ offset: true }).nullish(),
     head: githubPullRequestRefSchema,
     base: githubPullRequestRefSchema,
   }),
@@ -130,27 +130,27 @@ export const githubCheckRunConclusionSchema = z.enum([
   "stale",
 ]);
 
-export const githubCheckRunWebhookSchema = z.strictObject({
+export const githubCheckRunWebhookSchema = z.object({
   action: z.string().min(1),
-  check_run: z.strictObject({
+  check_run: z.object({
     id: z.number().int().positive(),
     name: z.string().min(1),
     head_sha: commitShaSchema,
     status: z.enum(["queued", "in_progress", "completed"]),
-    conclusion: githubCheckRunConclusionSchema.nullable(),
-    html_url: z.string().url().optional(),
-    started_at: z.iso.datetime({ offset: true }).nullable().optional(),
-    completed_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    conclusion: githubCheckRunConclusionSchema.nullable().default(null),
+    html_url: z.string().url().nullish(),
+    started_at: z.iso.datetime({ offset: true }).nullish(),
+    completed_at: z.iso.datetime({ offset: true }).nullish(),
     output: z
-      .strictObject({
-        title: z.string().nullable(),
-        summary: z.string().nullable(),
-        text: z.string().nullable().optional(),
+      .object({
+        title: z.string().nullish(),
+        summary: z.string().nullish(),
+        text: z.string().nullish(),
       })
-      .optional(),
+      .nullish(),
     pull_requests: z
       .array(
-        z.strictObject({
+        z.object({
           number: z.number().int().positive(),
         }),
       )
@@ -173,23 +173,23 @@ export const githubWorkflowRunConclusionSchema = z.enum([
   "startup_failure",
 ]);
 
-export const githubWorkflowRunWebhookSchema = z.strictObject({
+export const githubWorkflowRunWebhookSchema = z.object({
   action: z.string().min(1),
-  workflow_run: z.strictObject({
+  workflow_run: z.object({
     id: z.number().int().positive(),
     name: z.string().min(1),
     head_sha: commitShaSchema,
-    head_branch: z.string().min(1).optional(),
-    event: z.string().min(1).optional(),
+    head_branch: z.string().min(1).nullish(),
+    event: z.string().min(1).nullish(),
     status: z.enum(["queued", "in_progress", "completed", "waiting", "requested", "pending"]),
-    conclusion: githubWorkflowRunConclusionSchema.nullable(),
-    display_title: z.string().min(1).optional(),
-    html_url: z.string().url().optional(),
-    created_at: z.iso.datetime({ offset: true }).optional(),
-    updated_at: z.iso.datetime({ offset: true }).optional(),
+    conclusion: githubWorkflowRunConclusionSchema.nullable().default(null),
+    display_title: z.string().min(1).nullish(),
+    html_url: z.string().url().nullish(),
+    created_at: z.iso.datetime({ offset: true }).nullish(),
+    updated_at: z.iso.datetime({ offset: true }).nullish(),
     pull_requests: z
       .array(
-        z.strictObject({
+        z.object({
           number: z.number().int().positive(),
         }),
       )
