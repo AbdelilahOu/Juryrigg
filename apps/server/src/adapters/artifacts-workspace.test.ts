@@ -434,4 +434,132 @@ describe("Cloudflare Artifacts workspace adapter", () => {
     const allLogs = JSON.stringify([...infoSpy.mock.calls, ...errorSpy.mock.calls]);
     expect(allLogs).not.toContain(secretToken);
   });
+
+  it("recovers from stale ephemeral fork ALREADY_EXISTS by deleting and retrying fork once", async () => {
+    let forkAttempts = 0;
+    let disposed = false;
+    const deletedNames: string[] = [];
+
+    const binding: ArtifactsWorkspaceBinding = {
+      async get(name) {
+        expect(name).toBe("acme--demo");
+        return {
+          async fork(targetName, opts) {
+            forkAttempts += 1;
+            if (forkAttempts === 1) {
+              throw createArtifactsError("ALREADY_EXISTS", "Stale ephemeral repo exists");
+            }
+            expect(opts).toEqual({
+              description: "Retry fork",
+              readOnly: false,
+              defaultBranchOnly: true,
+            });
+            return {
+              id: "repo-fork-recovered-001",
+              name: targetName,
+              description: "Retry fork",
+              defaultBranch: "main",
+              remote: `https://artifacts.example.test/ns/${targetName}.git`,
+              token: "initial_unused_token?expires=1893456000",
+            };
+          },
+          async createToken() {
+            throw new Error("should not call createToken");
+          },
+          [Symbol.dispose]() {
+            disposed = true;
+          },
+        };
+      },
+      async delete(name) {
+        deletedNames.push(name);
+        return true;
+      },
+    };
+
+    const adapter = createArtifactsWorkspaceAdapter(binding);
+    const fork = await adapter.createShallowFork({
+      sourceRepoName: "acme--demo",
+      targetRepoName: "juryrigg-patch-acme-demo-inc-80",
+      description: "Retry fork",
+    });
+
+    expect(fork).toEqual({
+      id: "repo-fork-recovered-001",
+      name: "juryrigg-patch-acme-demo-inc-80",
+      defaultBranch: "main",
+      remote: "https://artifacts.example.test/ns/juryrigg-patch-acme-demo-inc-80.git",
+    });
+    expect(forkAttempts).toBe(2);
+    expect(deletedNames).toEqual(["juryrigg-patch-acme-demo-inc-80"]);
+    expect(disposed).toBe(true);
+  });
+
+  it("still retries fork when stale ephemeral delete returns NOT_FOUND, and surfaces delete errors", async () => {
+    let forkAttempts = 0;
+    const bindingWithNotFoundDelete: ArtifactsWorkspaceBinding = {
+      async get() {
+        return {
+          async fork(targetName) {
+            forkAttempts += 1;
+            if (forkAttempts === 1) {
+              throw createArtifactsError("ALREADY_EXISTS", "Stale ephemeral repo exists");
+            }
+            return {
+              id: "repo-fork-race-recovered",
+              name: targetName,
+              description: null,
+              defaultBranch: "main",
+              remote: `https://artifacts.example.test/ns/${targetName}.git`,
+              token: "initial_unused_token?expires=1893456000",
+            };
+          },
+          async createToken() {
+            throw new Error("should not call createToken");
+          },
+        };
+      },
+      async delete() {
+        throw createArtifactsError("NOT_FOUND", "Already gone");
+      },
+    };
+
+    const raceAdapter = createArtifactsWorkspaceAdapter(bindingWithNotFoundDelete);
+    const recovered = await raceAdapter.createShallowFork({
+      sourceRepoName: "acme--demo",
+      targetRepoName: "juryrigg-patch-acme-demo-inc-race",
+    });
+    expect(recovered.id).toBe("repo-fork-race-recovered");
+    expect(forkAttempts).toBe(2);
+
+    let failingDeleteForkAttempts = 0;
+    const bindingWithFailingDelete: ArtifactsWorkspaceBinding = {
+      async get() {
+        return {
+          async fork() {
+            failingDeleteForkAttempts += 1;
+            throw createArtifactsError("ALREADY_EXISTS", "Stale ephemeral repo exists");
+          },
+          async createToken() {
+            throw new Error("should not call createToken");
+          },
+        };
+      },
+      async delete() {
+        throw createArtifactsError("FORK_IN_PROGRESS", "Delete blocked");
+      },
+    };
+
+    const failingAdapter = createArtifactsWorkspaceAdapter(bindingWithFailingDelete);
+    await expect(
+      failingAdapter.createShallowFork({
+        sourceRepoName: "acme--demo",
+        targetRepoName: "juryrigg-patch-acme-demo-inc-fail",
+      }),
+    ).rejects.toMatchObject({
+      code: "OPERATION_IN_PROGRESS",
+      artifactsCode: "FORK_IN_PROGRESS",
+    });
+    expect(failingDeleteForkAttempts).toBe(1);
+  });
 });

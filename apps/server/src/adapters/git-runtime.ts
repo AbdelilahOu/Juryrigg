@@ -780,6 +780,9 @@ export interface ApplyPatchAndPushInput {
   remoteUrl: string;
   authToken: string;
   authUsername?: string;
+  pushUrl?: string;
+  pushToken?: string;
+  pushUsername?: string;
   baseBranch: string;
   targetBranch: string;
   unifiedDiff: string;
@@ -849,16 +852,29 @@ export function createIsomorphicGitRuntime(
   return {
     async applyPatchAndPush(input: ApplyPatchAndPushInput): Promise<ApplyPatchAndPushResult> {
       const remoteUrl = input.remoteUrl.trim();
+      const hasExplicitPushUrl = input.pushUrl !== undefined;
+      const pushUrl = hasExplicitPushUrl ? input.pushUrl!.trim() : remoteUrl;
       const baseBranch = normalizeBranchName(input.baseBranch);
       const targetBranch = normalizeBranchName(input.targetBranch);
       const rawToken = input.authToken.trim();
       const strippedToken = stripArtifactsTokenExpiry(rawToken);
       const username = input.authUsername ?? "x";
+      const hasExplicitPushToken = input.pushToken !== undefined;
+      const rawPushToken = hasExplicitPushToken ? input.pushToken!.trim() : rawToken;
+      const strippedPushToken = hasExplicitPushToken
+        ? stripArtifactsTokenExpiry(rawPushToken)
+        : strippedToken;
+      const pushUsername =
+        input.pushUsername ??
+        (hasExplicitPushUrl || hasExplicitPushToken ? "x-access-token" : username);
       const author = input.author ?? DEFAULT_AUTHOR;
       const applyDiff = input.applyDiff ?? defaultApplyDiff;
 
       if (!remoteUrl) {
         throw new GitRuntimeError("INVALID_INPUT", "remoteUrl must be non-empty.");
+      }
+      if (hasExplicitPushUrl && !pushUrl) {
+        throw new GitRuntimeError("INVALID_INPUT", "pushUrl must be non-empty when provided.");
       }
       if (!baseBranch || !targetBranch) {
         throw new GitRuntimeError(
@@ -866,7 +882,7 @@ export function createIsomorphicGitRuntime(
           "baseBranch and targetBranch must be non-empty.",
         );
       }
-      if (PROTECTED_BRANCH_NAMES.has(targetBranch) || targetBranch === baseBranch) {
+      if (PROTECTED_BRANCH_NAMES.has(targetBranch.toLowerCase()) || targetBranch === baseBranch) {
         throw new GitRuntimeError(
           "PROTECTED_BRANCH",
           `Refusing to push patch to protected or base branch "${targetBranch}".`,
@@ -875,16 +891,28 @@ export function createIsomorphicGitRuntime(
       if (!strippedToken) {
         throw new GitRuntimeError("AUTH_TOKEN_MISSING", "Git authentication token is required.");
       }
+      if (!strippedPushToken) {
+        throw new GitRuntimeError(
+          "AUTH_TOKEN_MISSING",
+          "Git push authentication token is required.",
+        );
+      }
       if (!input.commitMessage.trim()) {
         throw new GitRuntimeError("INVALID_INPUT", "commitMessage must be non-empty.");
       }
 
       const fs = createMemoryFs({ maxTotalBytes: maxRepoBytes });
       const dir = "/repo";
-      const secretsToRedact = [rawToken, strippedToken];
-      const onAuth = () => ({
+      const secretsToRedact = [rawToken, strippedToken, rawPushToken, strippedPushToken].filter(
+        (secret) => secret.length > 0,
+      );
+      const onCloneAuth = () => ({
         username,
         password: strippedToken,
+      });
+      const onPushAuth = () => ({
+        username: pushUsername,
+        password: strippedPushToken,
       });
 
       try {
@@ -899,7 +927,7 @@ export function createIsomorphicGitRuntime(
           singleBranch: true,
           depth: 1,
           noTags: true,
-          onAuth,
+          onAuth: onCloneAuth,
         });
 
         await git.branch({
@@ -966,11 +994,11 @@ export function createIsomorphicGitRuntime(
           fs,
           http,
           dir,
-          remote: "origin",
+          ...(hasExplicitPushUrl ? { url: pushUrl } : { remote: "origin" }),
           ref: targetBranch,
           remoteRef: targetBranch,
           force: false,
-          onAuth,
+          onAuth: onPushAuth,
         });
 
         if (pushResult && pushResult.ok === false) {

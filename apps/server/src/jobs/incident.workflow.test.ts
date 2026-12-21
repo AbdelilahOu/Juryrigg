@@ -850,6 +850,7 @@ describe("IncidentWorkflow", () => {
     expect(artifactsWorkspace.tokenMints).toHaveLength(1);
     expect(artifactsWorkspace.deletions).toHaveLength(1);
     expect(artifactsWorkspace.activeRepos.size).toBe(0);
+    expect(gitRuntime.calls[0]?.pushUrl).toBe("https://github.com/acme/checkout.git");
     expect(gitRuntime.pushedCommits).toHaveLength(1);
     expect(githubPr.createdPrs).toHaveLength(1);
     expect(githubPr.createdPrs[0]?.baseBranch).toBe("main");

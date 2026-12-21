@@ -40,6 +40,9 @@ export interface ArtifactsWorkspacePort {
 export interface ApplyCommitAndPushInput {
   readonly cloneUrl: string;
   readonly gitToken: string;
+  readonly pushUrl?: string;
+  readonly pushToken?: string;
+  readonly pushUsername?: string;
   readonly baseBranch: string;
   readonly targetBranch: string;
   readonly unifiedDiff: string;

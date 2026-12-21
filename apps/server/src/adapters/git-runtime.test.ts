@@ -337,4 +337,194 @@ describe("isomorphic-git in-Worker runtime", () => {
     expect(err.message).not.toContain("art_super_secret_999");
     expect(err.message).toContain("[REDACTED]");
   });
+
+  it("clones from Artifacts cloneUrl and pushes targetBranch to a separate GitHub pushUrl with pushToken", async () => {
+    const cloneAuths: Array<{ username?: string; password?: string }> = [];
+    const pushAuths: Array<{ username?: string; password?: string }> = [];
+    const recorded: {
+      cloneUrl?: string;
+      pushOpts?: Record<string, unknown>;
+    } = {};
+
+    const mockGit: IsomorphicGitLike = {
+      async clone(args) {
+        recorded.cloneUrl = args.url;
+        const auth = await args.onAuth?.(args.url, {});
+        if (auth) {
+          cloneAuths.push({ username: auth.username, password: auth.password });
+        }
+        const promises = (args.fs as ReturnType<typeof createMemoryFs>).promises;
+        await promises.mkdir(`${args.dir}/src`, { recursive: true });
+        await promises.writeFile(
+          `${args.dir}/src/checkout.ts`,
+          "export function calcTotal(price: number) {\n  return price;\n}\n",
+          "utf8",
+        );
+      },
+      async branch() {},
+      async add() {},
+      async remove() {},
+      async commit() {
+        return "c".repeat(40);
+      },
+      async push(args) {
+        recorded.pushOpts = {
+          url: args.url,
+          remote: args.remote,
+          ref: args.ref,
+          remoteRef: args.remoteRef,
+          force: args.force,
+        };
+        const auth = await args.onAuth?.(args.url ?? "", {});
+        if (auth) {
+          pushAuths.push({ username: auth.username, password: auth.password });
+        }
+        return { ok: true, error: null, refs: {} };
+      },
+    };
+
+    const runtime = createIsomorphicGitRuntime({ gitClient: mockGit });
+    const result = await runtime.applyPatchAndPush({
+      remoteUrl: "https://artifacts.example.test/ns/acme--demo--inc-80.git",
+      authToken: "art_clone_secret_80?expires=1893456000",
+      pushUrl: "https://github.com/acme/demo.git",
+      pushToken: "ghp_push_secret_token_80",
+      baseBranch: "main",
+      targetBranch: "juryrigg/fix-inc-80",
+      unifiedDiff: SAMPLE_DIFF,
+      commitMessage: "fix: push branch to github before opening PR",
+    });
+
+    expect(result).toEqual({
+      commitSha: "c".repeat(40),
+      branch: "juryrigg/fix-inc-80",
+      modifiedFiles: ["src/checkout.ts"],
+      deletedFiles: [],
+    });
+    expect(recorded.cloneUrl).toBe("https://artifacts.example.test/ns/acme--demo--inc-80.git");
+    expect(recorded.pushOpts).toEqual({
+      url: "https://github.com/acme/demo.git",
+      remote: undefined,
+      ref: "juryrigg/fix-inc-80",
+      remoteRef: "juryrigg/fix-inc-80",
+      force: false,
+    });
+    expect(cloneAuths).toEqual([{ username: "x", password: "art_clone_secret_80" }]);
+    expect(pushAuths).toEqual([
+      { username: "x-access-token", password: "ghp_push_secret_token_80" },
+    ]);
+  });
+
+  it("redacts pushToken on push rejection or push error and rejects empty pushToken", async () => {
+    const pushSecret = "ghp_super_secret_push_token_999";
+    const cloneSecret = "art_clone_secret_999?expires=1893456000";
+
+    const rejectedRuntime = createIsomorphicGitRuntime({
+      gitClient: {
+        async clone(args) {
+          const promises = (args.fs as ReturnType<typeof createMemoryFs>).promises;
+          await promises.mkdir(`${args.dir}/src`, { recursive: true });
+          await promises.writeFile(
+            `${args.dir}/src/checkout.ts`,
+            "export function calcTotal(price: number) {\n  return price;\n}\n",
+            "utf8",
+          );
+        },
+        async branch() {},
+        async add() {},
+        async remove() {},
+        async commit() {
+          return "d".repeat(40);
+        },
+        async push() {
+          return {
+            ok: false,
+            error: `403 denied for https://x-access-token:${pushSecret}@github.com/acme/demo.git`,
+            refs: {},
+          };
+        },
+      },
+    });
+
+    await expect(
+      rejectedRuntime.applyPatchAndPush({
+        remoteUrl: "https://artifacts.example.test/ns/repo.git",
+        authToken: cloneSecret,
+        pushUrl: "https://github.com/acme/demo.git",
+        pushToken: "",
+        baseBranch: "main",
+        targetBranch: "juryrigg/fix-80",
+        unifiedDiff: SAMPLE_DIFF,
+        commitMessage: "fix: missing push token",
+      }),
+    ).rejects.toMatchObject({
+      name: "GitRuntimeError",
+      code: "AUTH_TOKEN_MISSING",
+    });
+
+    let rejectedErr: unknown;
+    try {
+      await rejectedRuntime.applyPatchAndPush({
+        remoteUrl: "https://artifacts.example.test/ns/repo.git",
+        authToken: cloneSecret,
+        pushUrl: "https://github.com/acme/demo.git",
+        pushToken: pushSecret,
+        baseBranch: "main",
+        targetBranch: "juryrigg/fix-80",
+        unifiedDiff: SAMPLE_DIFF,
+        commitMessage: "fix: redact push rejection",
+      });
+    } catch (error) {
+      rejectedErr = error;
+    }
+
+    expect(rejectedErr).toBeInstanceOf(GitRuntimeError);
+    expect((rejectedErr as GitRuntimeError).code).toBe("GIT_PUSH_REJECTED");
+    expect((rejectedErr as GitRuntimeError).message).not.toContain(pushSecret);
+    expect((rejectedErr as GitRuntimeError).message).toContain("[REDACTED]");
+
+    const throwingRuntime = createIsomorphicGitRuntime({
+      gitClient: {
+        async clone(args) {
+          const promises = (args.fs as ReturnType<typeof createMemoryFs>).promises;
+          await promises.mkdir(`${args.dir}/src`, { recursive: true });
+          await promises.writeFile(
+            `${args.dir}/src/checkout.ts`,
+            "export function calcTotal(price: number) {\n  return price;\n}\n",
+            "utf8",
+          );
+        },
+        async branch() {},
+        async add() {},
+        async remove() {},
+        async commit() {
+          return "e".repeat(40);
+        },
+        async push() {
+          throw new Error(`network failure using ${pushSecret}`);
+        },
+      },
+    });
+
+    let thrownErr: unknown;
+    try {
+      await throwingRuntime.applyPatchAndPush({
+        remoteUrl: "https://artifacts.example.test/ns/repo.git",
+        authToken: cloneSecret,
+        pushUrl: "https://github.com/acme/demo.git",
+        pushToken: pushSecret,
+        baseBranch: "main",
+        targetBranch: "juryrigg/fix-80",
+        unifiedDiff: SAMPLE_DIFF,
+        commitMessage: "fix: redact push error",
+      });
+    } catch (error) {
+      thrownErr = error;
+    }
+
+    expect(thrownErr).toBeInstanceOf(GitRuntimeError);
+    expect((thrownErr as GitRuntimeError).code).toBe("GIT_OPERATION_FAILED");
+    expect((thrownErr as GitRuntimeError).message).not.toContain(pushSecret);
+    expect((thrownErr as GitRuntimeError).message).toContain("[REDACTED]");
+  });
 });
