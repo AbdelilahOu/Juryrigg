@@ -168,32 +168,32 @@ const STATE_STYLES: Record<
   completed: {
     badge: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
     dot: "bg-emerald-400",
-    label: "text-neutral-100",
+    label: "text-zinc-50",
     connector: "bg-emerald-500/40",
   },
   current: {
-    badge: "border-indigo-500/50 bg-indigo-500/15 text-indigo-300 ring-2 ring-indigo-500/20",
-    dot: "bg-indigo-400",
-    label: "text-indigo-200",
-    connector: "bg-neutral-800",
+    badge: "border-zinc-50 bg-zinc-50 text-zinc-950",
+    dot: "bg-zinc-50",
+    label: "text-zinc-50",
+    connector: "bg-zinc-800",
   },
   pending: {
-    badge: "border-neutral-800 bg-neutral-900 text-neutral-500",
-    dot: "bg-neutral-600",
-    label: "text-neutral-400",
-    connector: "bg-neutral-800",
+    badge: "border-zinc-800 bg-zinc-950 text-zinc-500",
+    dot: "bg-zinc-600",
+    label: "text-zinc-400",
+    connector: "bg-zinc-800",
   },
   failed: {
     badge: "border-rose-500/40 bg-rose-500/15 text-rose-300",
     dot: "bg-rose-400",
-    label: "text-rose-200",
-    connector: "bg-neutral-800",
+    label: "text-rose-300",
+    connector: "bg-zinc-800",
   },
   skipped: {
-    badge: "border-neutral-800 bg-neutral-950 text-neutral-500",
-    dot: "bg-neutral-700",
-    label: "text-neutral-500",
-    connector: "bg-neutral-800",
+    badge: "border-zinc-800 bg-zinc-950 text-zinc-600",
+    dot: "bg-zinc-700",
+    label: "text-zinc-500",
+    connector: "bg-zinc-800",
   },
 };
 
@@ -212,7 +212,7 @@ export function WorkflowTimeline(props: WorkflowTimelineProps): JSX.Element {
   return (
     <ol
       aria-label="Incident workflow timeline"
-      class={`grid gap-3 sm:grid-cols-2 lg:grid-cols-6 ${props.class ?? ""}`}
+      class={`grid gap-2 font-mono sm:grid-cols-2 lg:grid-cols-6 ${props.class ?? ""}`}
     >
       <For each={steps()}>
         {(step, index) => {
@@ -222,25 +222,29 @@ export function WorkflowTimeline(props: WorkflowTimelineProps): JSX.Element {
               data-stage={step.id}
               data-state={step.state}
               aria-current={step.state === "current" ? "step" : undefined}
-              class="relative flex items-start gap-3 rounded-lg border border-neutral-800/80 bg-neutral-950/60 p-3 lg:flex-col lg:gap-2"
+              class="relative flex items-start gap-3 rounded-none border border-zinc-800 bg-zinc-950 p-3 lg:flex-col lg:gap-2"
             >
               <div class="flex w-full items-center gap-2">
                 <span
                   aria-hidden="true"
-                  class={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${styles().badge}`}
+                  class={`flex h-6 w-6 shrink-0 items-center justify-center rounded-none border text-xs font-bold ${styles().badge}`}
                 >
                   {stepSymbol(step.state, index())}
                 </span>
                 <Show when={index() < steps().length - 1}>
                   <span
                     aria-hidden="true"
-                    class={`hidden h-0.5 flex-1 rounded lg:block ${styles().connector}`}
+                    class={`hidden h-px flex-1 rounded-none lg:block ${styles().connector}`}
                   />
                 </Show>
               </div>
               <div class="min-w-0 space-y-0.5">
-                <p class={`text-xs font-semibold tracking-tight ${styles().label}`}>{step.label}</p>
-                <p class="text-[11px] text-neutral-400">{step.detail}</p>
+                <p
+                  class={`text-[11px] font-semibold uppercase tracking-[0.06em] ${styles().label}`}
+                >
+                  {step.label}
+                </p>
+                <p class="text-[11px] text-zinc-500">{step.detail}</p>
               </div>
             </li>
           );

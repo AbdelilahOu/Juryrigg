@@ -335,6 +335,10 @@ describe("IncidentDetail", () => {
     ));
 
     expect(getByText("Workflow Progress")).toBeTruthy();
+    expect(getByText("INCIDENT")).toBeTruthy();
+    expect(getByText("SERVICE")).toBeTruthy();
+    expect(getByText("REPO")).toBeTruthy();
+    expect(getByText("REF")).toBeTruthy();
     expect(getByText(/at handleCheckout \(src\/checkout\.ts:42:18\)/)).toBeTruthy();
     expect(getByText("Code Bug Verified")).toBeTruthy();
     expect(getByText("high confidence")).toBeTruthy();

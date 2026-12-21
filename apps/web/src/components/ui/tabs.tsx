@@ -39,7 +39,7 @@ export function TabsList(props: TabsListProps): JSX.Element {
   return (
     <UiTabsList
       aria-label={props["aria-label"]}
-      class={`flex items-center gap-1 overflow-x-auto rounded-xl border border-neutral-800/90 bg-neutral-950/75 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] ${props.class ?? ""}`}
+      class={`flex items-center gap-1 overflow-x-auto rounded-none border border-zinc-800 bg-zinc-950 p-1 font-mono ${props.class ?? ""}`}
     >
       {props.children}
     </UiTabsList>
@@ -58,7 +58,7 @@ export function TabsTab(props: TabsTabProps): JSX.Element {
     <UiTabsTab
       value={props.value}
       disabled={props.disabled}
-      class={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-xs font-medium tracking-tight text-neutral-400 transition-all duration-150 hover:bg-white/[0.04] hover:text-neutral-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 data-selected:border-indigo-500/35 data-selected:bg-indigo-500/15 data-selected:text-indigo-200 data-selected:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
+      class={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-none border border-transparent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-400 transition-colors duration-150 hover:border-zinc-800 hover:bg-zinc-900 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 data-selected:border-zinc-50 data-selected:bg-zinc-50 data-selected:text-zinc-950 data-disabled:cursor-not-allowed data-disabled:opacity-50 ${props.class ?? ""}`}
     >
       {props.children}
     </UiTabsTab>

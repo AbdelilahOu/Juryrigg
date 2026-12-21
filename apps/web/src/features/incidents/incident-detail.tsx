@@ -80,9 +80,9 @@ function formatDateTime(value: Date | string): string {
 }
 
 const CONFIDENCE_BADGE_CLASS: Record<IncidentDiagnosisItem["confidence"], string> = {
-  high: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  medium: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  low: "border-neutral-600/40 bg-neutral-800/80 text-neutral-300",
+  high: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  medium: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+  low: "border-zinc-700 bg-zinc-900 text-zinc-400",
 };
 
 export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
@@ -102,6 +102,43 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
       ? `${props.incident.githubOwner}/${props.incident.githubRepo}`
       : null;
 
+  const refDetails = () => {
+    const parts: string[] = [];
+    if (props.incident.prNumber !== null) {
+      parts.push(`PR #${props.incident.prNumber}`);
+    }
+    if (props.incident.commitSha) {
+      parts.push(`commit ${props.incident.commitSha.slice(0, 7)}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  };
+
+  const metadataRows = createMemo(() => {
+    const rows: Array<{ label: string; value: string }> = [
+      { label: "INCIDENT", value: props.incident.id },
+    ];
+    if (props.incident.serviceName) {
+      rows.push({ label: "SERVICE", value: props.incident.serviceName });
+    }
+    const repo = repoLabel();
+    if (repo) {
+      rows.push({ label: "REPO", value: repo });
+    }
+    const ref = refDetails();
+    if (ref) {
+      rows.push({ label: "REF", value: ref });
+    }
+    rows.push({
+      label: "OCCURRENCES",
+      value: `${props.incident.occurrenceCount} ${props.incident.occurrenceCount === 1 ? "occurrence" : "occurrences"}`,
+    });
+    const lastSeen = formatDateTime(props.incident.lastSeenAt);
+    if (lastSeen) {
+      rows.push({ label: "LAST SEEN", value: lastSeen });
+    }
+    return rows;
+  });
+
   const handleDismiss = async () => {
     if (!props.onDismiss || !canDismiss()) return;
     setDismissError(null);
@@ -116,83 +153,77 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
   };
 
   return (
-    <div class="space-y-6">
-      <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div class="space-y-2">
-          <a
-            href="/dashboard"
-            class="inline-flex items-center gap-1 text-xs font-medium text-neutral-400 transition-colors hover:text-neutral-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
-          >
-            ← Back to Incidents
-          </a>
+    <div class="space-y-6 font-mono">
+      <div class="rounded-none border border-zinc-800 bg-[#111113] p-5">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div class="min-w-0 space-y-2.5">
+            <a
+              href="/dashboard"
+              class="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500 transition-colors hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300"
+            >
+              ← Back to Incidents
+            </a>
 
-          <div class="flex flex-wrap items-center gap-2.5">
-            <h2 class="text-xl font-semibold tracking-tight text-neutral-100">
-              {props.incident.title}
-            </h2>
-            <StatusBadge status={props.incident.status} />
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h2 class="text-lg font-bold tracking-tight text-zinc-50">{props.incident.title}</h2>
+              <StatusBadge status={props.incident.status} />
+            </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
-            <Show when={props.incident.serviceName}>
-              {(service) => (
-                <span class="rounded border border-neutral-800 bg-neutral-900 px-2 py-0.5 font-mono text-neutral-200">
-                  {service()}
-                </span>
+          <div class="flex shrink-0 items-center gap-2">
+            <Show when={safePatchPrUrl()}>
+              {(prUrl) => (
+                <Button
+                  href={prUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="primary"
+                  size="sm"
+                  class="px-3.5 py-2"
+                >
+                  Open Patch PR
+                </Button>
               )}
             </Show>
-            <Show when={repoLabel()}>
-              {(repo) => <span class="font-mono text-neutral-300">{repo()}</span>}
+            <Show when={props.onDismiss}>
+              <ConfirmDialog
+                title="Dismiss this incident?"
+                description="Dismissing marks the incident as closed without opening or merging a patch PR."
+                triggerLabel={isBusyDismissing() ? "Dismissing..." : "Dismiss Incident"}
+                triggerVariant="secondary"
+                triggerDisabled={!canDismiss() || isBusyDismissing()}
+                confirmLabel="Confirm Dismiss"
+                pendingAnnouncement="Dismissing incident"
+                onConfirm={handleDismiss}
+              />
             </Show>
-            <span>
-              {props.incident.occurrenceCount}{" "}
-              {props.incident.occurrenceCount === 1 ? "occurrence" : "occurrences"}
-            </span>
-            <Show when={props.incident.commitSha}>
-              {(sha) => <span class="font-mono text-neutral-400">commit {sha().slice(0, 7)}</span>}
-            </Show>
-            <Show when={props.incident.prNumber !== null}>
-              <span class="font-mono text-neutral-400">PR #{props.incident.prNumber}</span>
-            </Show>
-            <span>Last seen {formatDateTime(props.incident.lastSeenAt)}</span>
           </div>
         </div>
 
-        <div class="flex shrink-0 items-center gap-2">
-          <Show when={safePatchPrUrl()}>
-            {(prUrl) => (
-              <Button
-                href={prUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="violet"
-                size="sm"
-                class="px-3.5 py-2"
-              >
-                Open Patch PR
-              </Button>
-            )}
-          </Show>
-          <Show when={props.onDismiss}>
-            <ConfirmDialog
-              title="Dismiss this incident?"
-              description="Dismissing marks the incident as closed without opening or merging a patch PR."
-              triggerLabel={isBusyDismissing() ? "Dismissing..." : "Dismiss Incident"}
-              triggerVariant="secondary"
-              triggerDisabled={!canDismiss() || isBusyDismissing()}
-              confirmLabel="Confirm Dismiss"
-              pendingAnnouncement="Dismissing incident"
-              onConfirm={handleDismiss}
-            />
-          </Show>
-        </div>
+        <table class="mt-4 w-full border-collapse border-t border-b border-zinc-800">
+          <tbody>
+            <For each={metadataRows()}>
+              {(row) => (
+                <tr class="border-b border-zinc-800/60 last:border-b-0">
+                  <th
+                    scope="row"
+                    class="w-32 py-1.5 pr-4 text-left align-top text-[11px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap text-zinc-500"
+                  >
+                    {row.label}
+                  </th>
+                  <td class="py-1.5 text-xs break-words text-zinc-100">{row.value}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
       </div>
 
       <Show when={dismissError()}>
         {(message) => (
           <p
             role="alert"
-            class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+            class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
           >
             {message()}
           </p>
@@ -224,43 +255,61 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
                 href={prUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                variant="violet"
+                variant="primary"
                 size="sm"
-                class="bg-violet-600 text-white hover:bg-violet-500"
               >
                 View on GitHub
               </Button>
             }
           >
-            <div class="flex flex-wrap items-center gap-4 text-xs text-neutral-300">
-              <Show when={props.incident.patchBranch}>
-                {(branch) => (
-                  <div>
-                    <span class="text-neutral-500">Branch: </span>
-                    <span class="font-mono text-neutral-200">{branch()}</span>
-                  </div>
-                )}
-              </Show>
-              <Show when={props.incident.patchCommitSha}>
-                {(sha) => (
-                  <div>
-                    <span class="text-neutral-500">Commit: </span>
-                    <span class="font-mono text-neutral-200">{sha().slice(0, 7)}</span>
-                  </div>
-                )}
-              </Show>
-              <div class="min-w-0 truncate">
-                <span class="text-neutral-500">URL: </span>
-                <a
-                  href={prUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="font-mono text-violet-300 underline-offset-2 hover:underline"
-                >
-                  {prUrl()}
-                </a>
-              </div>
-            </div>
+            <table class="w-full border-collapse border-t border-b border-zinc-800">
+              <tbody>
+                <Show when={props.incident.patchBranch}>
+                  {(branch) => (
+                    <tr class="border-b border-zinc-800/60">
+                      <th
+                        scope="row"
+                        class="w-28 py-1.5 pr-4 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500"
+                      >
+                        BRANCH
+                      </th>
+                      <td class="py-1.5 text-xs text-zinc-100">{branch()}</td>
+                    </tr>
+                  )}
+                </Show>
+                <Show when={props.incident.patchCommitSha}>
+                  {(sha) => (
+                    <tr class="border-b border-zinc-800/60">
+                      <th
+                        scope="row"
+                        class="w-28 py-1.5 pr-4 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500"
+                      >
+                        COMMIT
+                      </th>
+                      <td class="py-1.5 text-xs text-zinc-100">{sha().slice(0, 7)}</td>
+                    </tr>
+                  )}
+                </Show>
+                <tr>
+                  <th
+                    scope="row"
+                    class="w-28 py-1.5 pr-4 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500"
+                  >
+                    URL
+                  </th>
+                  <td class="py-1.5 text-xs break-all">
+                    <a
+                      href={prUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-zinc-100 underline decoration-zinc-600 underline-offset-4 hover:decoration-zinc-200"
+                    >
+                      {prUrl()}
+                    </a>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </Card>
         )}
       </Show>
@@ -270,13 +319,15 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
         description="Captured failure context from the alert source."
       >
         <div class="space-y-3">
-          <div class="rounded-lg border border-rose-500/25 bg-rose-500/5 px-3.5 py-2.5 font-mono text-xs text-rose-200">
+          <div class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 font-mono text-xs text-rose-200">
             {props.incident.errorMessage}
           </div>
           <Show
             when={props.incident.stackTrace}
             fallback={
-              <p class="text-xs text-neutral-500">No stack trace captured for this incident.</p>
+              <p class="font-mono text-xs text-zinc-500">
+                No stack trace captured for this incident.
+              </p>
             }
           >
             {(stack) => (
@@ -285,7 +336,7 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
                   <span>Stack Trace</span>
                 </CollapsibleTrigger>
                 <CollapsiblePanel>
-                  <pre class="overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-5 text-neutral-300">
+                  <pre class="overflow-x-auto rounded-none border border-zinc-800 bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-300">
                     {stack()}
                   </pre>
                 </CollapsiblePanel>
@@ -306,7 +357,7 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
         <Show
           when={latestDiagnosis()}
           fallback={
-            <p class="text-sm text-neutral-400">
+            <p class="font-mono text-xs text-zinc-400">
               No diagnosis recorded yet. Juryrigg will inspect relevant repository files once triage
               completes.
             </p>
@@ -316,66 +367,66 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
             const estimatedOps = () => (diagnosis().filesReadCount * 0.01).toFixed(2);
 
             return (
-              <div class="space-y-4">
+              <div class="space-y-5">
                 <div class="flex flex-wrap items-center gap-2">
                   <span
-                    class={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                    class={`inline-flex items-center rounded-none border px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] ${
                       diagnosis().isCodeBug
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border-neutral-600/40 bg-neutral-800/80 text-neutral-300"
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        : "border-zinc-700 bg-zinc-900 text-zinc-400"
                     }`}
                   >
                     {diagnosis().isCodeBug ? "Code Bug Verified" : "Not a Code Bug"}
                   </span>
 
                   <span
-                    class={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${
+                    class={`inline-flex items-center rounded-none border px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] ${
                       CONFIDENCE_BADGE_CLASS[diagnosis().confidence]
                     }`}
                   >
                     {diagnosis().confidence} confidence
                   </span>
 
-                  <span class="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 font-mono text-xs text-sky-300">
+                  <span class="rounded-none border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-300">
                     {diagnosis().filesReadCount}{" "}
                     {diagnosis().filesReadCount === 1 ? "file" : "files"} read (~{estimatedOps()}{" "}
                     Artifacts ops)
                   </span>
 
-                  <span class="rounded-full border border-neutral-800 bg-neutral-950 px-2.5 py-0.5 font-mono text-xs text-neutral-400">
+                  <span class="rounded-none border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
                     {diagnosis().model}
                   </span>
                 </div>
 
                 <Show when={diagnosis().summary}>
                   {(summary) => (
-                    <div class="space-y-1">
-                      <h3 class="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                    <div class="space-y-1.5 border-t border-zinc-800 pt-4">
+                      <h3 class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
                         Patch Summary
                       </h3>
-                      <p class="text-sm text-neutral-100">{summary()}</p>
+                      <p class="text-[13px] text-zinc-50">{summary()}</p>
                     </div>
                   )}
                 </Show>
 
-                <div class="space-y-1">
-                  <h3 class="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                <div class="space-y-1.5 border-t border-zinc-800 pt-4">
+                  <h3 class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
                     Root Cause Reasoning
                   </h3>
-                  <p class="whitespace-pre-wrap text-sm leading-6 text-neutral-300">
+                  <p class="whitespace-pre-wrap text-[13px] leading-6 text-zinc-300">
                     {diagnosis().reasoning}
                   </p>
                 </div>
 
                 <Show when={diagnosis().affectedFiles.length > 0}>
-                  <div class="space-y-1.5">
-                    <h3 class="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                  <div class="space-y-2 border-t border-zinc-800 pt-4">
+                    <h3 class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
                       Affected Files
                     </h3>
                     <ul class="flex flex-wrap gap-1.5">
                       <For each={diagnosis().affectedFiles}>
                         {(filePath) => (
-                          <li class="rounded border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs text-neutral-300">
+                          <li class="rounded-none border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-200">
                             {filePath}
                           </li>
                         )}

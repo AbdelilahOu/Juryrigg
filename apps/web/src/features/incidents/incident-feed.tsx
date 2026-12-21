@@ -121,8 +121,8 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
         label: "Total",
         value: counts.all,
         caption: "Tracked incidents",
-        dotClass: "bg-indigo-400",
-        valueClass: "text-neutral-100",
+        dotClass: "bg-zinc-50",
+        valueClass: "text-zinc-50",
       },
       {
         id: "awaiting_approval",
@@ -130,23 +130,23 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
         value: counts.awaiting_approval,
         caption: "Pending human review",
         dotClass: "bg-amber-400",
-        valueClass: counts.awaiting_approval > 0 ? "text-amber-300" : "text-neutral-100",
+        valueClass: counts.awaiting_approval > 0 ? "text-amber-300" : "text-zinc-50",
       },
       {
         id: "patched",
         label: "Patched",
         value: counts.patched,
         caption: "Fix PRs opened",
-        dotClass: "bg-violet-400",
-        valueClass: counts.patched > 0 ? "text-violet-300" : "text-neutral-100",
+        dotClass: "bg-emerald-400",
+        valueClass: counts.patched > 0 ? "text-emerald-300" : "text-zinc-50",
       },
       {
         id: "dismissed_triaged",
         label: "Dismissed / Triaged",
         value: counts.dismissed + counts.rejected,
         caption: "Closed without PR",
-        dotClass: "bg-neutral-400",
-        valueClass: "text-neutral-200",
+        dotClass: "bg-zinc-500",
+        valueClass: "text-zinc-300",
       },
     ] as const;
   });
@@ -160,27 +160,27 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
   });
 
   return (
-    <div class="space-y-5">
+    <div class="space-y-5 font-mono">
       <section aria-label="Incident summary" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <For each={kpiItems()}>
           {(kpi) => (
             <div
               data-kpi={kpi.id}
-              class="rounded-xl border border-neutral-800/90 bg-neutral-900/55 px-4 py-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]"
+              class="rounded-none border border-zinc-800 bg-[#111113] px-4 py-3.5"
             >
               <div class="flex items-center gap-2">
-                <span aria-hidden="true" class={`h-1.5 w-1.5 rounded-full ${kpi.dotClass}`} />
-                <span class="text-[11px] font-medium tracking-tight text-neutral-400">
+                <span aria-hidden="true" class={`h-1.5 w-1.5 rounded-none ${kpi.dotClass}`} />
+                <span class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
                   {kpi.label}
                 </span>
               </div>
               <div class="mt-2 flex items-baseline justify-between gap-2">
                 <span
-                  class={`font-mono text-2xl font-semibold tracking-tight tabular-nums ${kpi.valueClass}`}
+                  class={`font-mono text-2xl font-bold tracking-tight tabular-nums ${kpi.valueClass}`}
                 >
                   {kpi.value}
                 </span>
-                <span class="truncate text-[11px] text-neutral-500">{kpi.caption}</span>
+                <span class="truncate text-[11px] text-zinc-500">{kpi.caption}</span>
               </div>
             </div>
           )}
@@ -204,10 +204,10 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                 <TabsTab value={tab.value}>
                   <span>{tab.label}</span>
                   <span
-                    class={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                    class={`rounded-none px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
                       isSelected()
-                        ? "bg-indigo-500/25 text-indigo-200"
-                        : "bg-neutral-800/90 text-neutral-400"
+                        ? "bg-zinc-950 text-zinc-50"
+                        : "border border-zinc-800 bg-zinc-900 text-zinc-400"
                     }`}
                   >
                     {count()}
@@ -224,7 +224,7 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
           {(message) => (
             <p
               role="alert"
-              class="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+              class="mb-4 rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
             >
               {message()}
             </p>
@@ -234,7 +234,7 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
         <Show
           when={!props.isLoading}
           fallback={
-            <p role="status" class="py-10 text-center text-sm text-neutral-400">
+            <p role="status" class="py-10 text-center font-mono text-xs text-zinc-400">
               Loading incidents...
             </p>
           }
@@ -274,7 +274,7 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
               </Show>
             }
           >
-            <ul class="divide-y divide-neutral-800/80">
+            <ul class="divide-y divide-zinc-800">
               <For each={filteredIncidents()}>
                 {(incident) => {
                   const repoLabel = () => formatRepoLabel(incident);
@@ -284,20 +284,20 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                       : null;
 
                   return (
-                    <li class="group -mx-2 flex flex-col gap-3 rounded-lg px-2 py-4 transition-colors first:pt-2 last:pb-2 hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between">
+                    <li class="group -mx-2 flex flex-col gap-3 rounded-none px-2 py-4 transition-colors first:pt-2 last:pb-2 hover:bg-zinc-900/60 sm:flex-row sm:items-start sm:justify-between">
                       <div class="min-w-0 flex-1 space-y-2">
                         <div class="flex flex-wrap items-center gap-2">
                           <StatusBadge status={incident.status} />
                           <Show when={incident.serviceName}>
                             {(service) => (
-                              <span class="rounded-md border border-neutral-800 bg-neutral-950/90 px-2 py-0.5 font-mono text-[11px] text-neutral-200">
+                              <span class="rounded-none border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-100">
                                 {service()}
                               </span>
                             )}
                           </Show>
                           <Show when={repoLabel()}>
                             {(repo) => (
-                              <span class="font-mono text-[11px] text-neutral-400">{repo()}</span>
+                              <span class="font-mono text-[11px] text-zinc-400">{repo()}</span>
                             )}
                           </Show>
                         </div>
@@ -305,21 +305,21 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                         <div class="space-y-1">
                           <a
                             href={`/dashboard/incidents/${encodeURIComponent(incident.id)}`}
-                            class="block text-sm font-semibold tracking-tight text-neutral-100 transition-colors hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                            class="block font-mono text-sm font-bold tracking-tight text-zinc-50 underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300"
                           >
                             {incident.title}
                           </a>
-                          <p class="line-clamp-2 font-mono text-xs leading-relaxed text-neutral-400">
+                          <p class="line-clamp-2 font-mono text-xs leading-relaxed text-zinc-400">
                             {incident.errorMessage}
                           </p>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-neutral-500">
-                          <span class="rounded border border-neutral-800/80 bg-neutral-950/70 px-1.5 py-0.5 text-neutral-400">
+                        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-zinc-500">
+                          <span class="rounded-none border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-zinc-400">
                             {formatSourceLabel(incident.source)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span class="font-mono tabular-nums text-neutral-400">
+                          <span class="tabular-nums text-zinc-400">
                             {incident.occurrenceCount}{" "}
                             {incident.occurrenceCount === 1 ? "occurrence" : "occurrences"}
                           </span>
@@ -341,7 +341,7 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                               href={prUrl()}
                               target="_blank"
                               rel="noopener noreferrer"
-                              variant="violet"
+                              variant="primary"
                               size="sm"
                             >
                               View PR

@@ -166,18 +166,15 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
   };
 
   return (
-    <div class="space-y-6">
-      <div class="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-5 py-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
+    <div class="space-y-6 font-mono">
+      <div class="rounded-none border border-zinc-800 bg-[#111113] px-5 py-4">
         <div class="flex items-start gap-3">
-          <span
-            aria-hidden="true"
-            class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-400 ring-4 ring-indigo-500/15"
-          />
+          <span aria-hidden="true" class="mt-1 h-2 w-2 shrink-0 rounded-none bg-zinc-50" />
           <div class="space-y-1">
-            <h3 class="text-xs font-semibold tracking-tight text-indigo-200">
+            <h3 class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-100">
               Why link your projects?
             </h3>
-            <p class="text-xs leading-relaxed text-neutral-300">
+            <p class="text-xs leading-relaxed text-zinc-400">
               Incoming alerts only include a Cloudflare Worker name or repository slug. Connecting a
               project tells Juryrigg which GitHub repository to inspect via read-only Cloudflare
               Artifacts and which protected default branch to target when opening a human-approved
@@ -196,23 +193,23 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
             {(endpoint) => {
               const isCopied = () => copiedKey() === endpoint.key;
               return (
-                <div class="flex flex-col gap-2.5 rounded-lg border border-neutral-800/90 bg-neutral-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex flex-col gap-2.5 rounded-none border border-zinc-800 bg-zinc-950 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                   <div class="min-w-0 space-y-1">
                     <div class="flex items-center gap-2">
-                      <span class="text-xs font-semibold tracking-tight text-neutral-100">
+                      <span class="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-200">
                         {endpoint.label}
                       </span>
-                      <span class="rounded border border-neutral-800 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400">
+                      <span class="rounded-none border border-zinc-800 bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-zinc-400">
                         POST
                       </span>
                     </div>
-                    <p class="truncate font-mono text-xs text-indigo-300">{endpoint.url}</p>
-                    <p class="text-[11px] text-neutral-500">{endpoint.description}</p>
+                    <p class="truncate font-mono text-xs text-zinc-100">{endpoint.url}</p>
+                    <p class="text-[11px] text-zinc-500">{endpoint.description}</p>
                   </div>
                   <div class="shrink-0">
                     <Button
                       type="button"
-                      variant={isCopied() ? "violet" : "secondary"}
+                      variant={isCopied() ? "primary" : "secondary"}
                       size="sm"
                       aria-label={`Copy ${endpoint.label} URL`}
                       onClick={() => handleCopyEndpoint(endpoint.key, endpoint.url)}
@@ -296,7 +293,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
             {(message) => (
               <p
                 role="alert"
-                class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+                class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
               >
                 {message()}
               </p>
@@ -315,7 +312,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
         title="Connected Projects"
         description="Active projects route incoming Cloudflare and GitHub alerts to their linked repository for diagnosis."
         actions={
-          <span class="rounded-full border border-neutral-800 bg-neutral-950 px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-neutral-300">
+          <span class="rounded-none border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.06em] tabular-nums text-zinc-300">
             {props.mappings.length} {props.mappings.length === 1 ? "project" : "projects"}
           </span>
         }
@@ -324,7 +321,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
           {(message) => (
             <p
               role="alert"
-              class="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+              class="mb-4 rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
             >
               {message()}
             </p>
@@ -334,7 +331,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
         <Show
           when={!props.isLoading}
           fallback={
-            <p role="status" class="py-8 text-center text-sm text-neutral-400">
+            <p role="status" class="py-8 text-center font-mono text-xs text-zinc-400">
               Loading connected projects...
             </p>
           }
@@ -348,7 +345,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
               />
             }
           >
-            <ul class="divide-y divide-neutral-800/80">
+            <ul class="divide-y divide-zinc-800">
               <For each={props.mappings}>
                 {(mapping) => {
                   const isToggling = () => pendingToggleId() === mapping.id;
@@ -359,34 +356,34 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
                     <li class="flex flex-col gap-3 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between">
                       <div class="min-w-0 space-y-1.5">
                         <div class="flex flex-wrap items-center gap-2">
-                          <span class="font-mono text-sm font-semibold tracking-tight text-neutral-100">
+                          <span class="font-mono text-sm font-bold tracking-tight text-zinc-50">
                             {mapping.serviceName}
                           </span>
                           <span
-                            class={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                            class={`inline-flex items-center gap-1.5 rounded-none border px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] ${
                               mapping.enabled
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                                : "border-neutral-700/80 bg-neutral-800/80 text-neutral-400"
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                : "border-zinc-700 bg-zinc-900 text-zinc-400"
                             }`}
                           >
                             <span
                               aria-hidden="true"
-                              class={`h-1.5 w-1.5 rounded-full ${
-                                mapping.enabled ? "bg-emerald-400" : "bg-neutral-500"
+                              class={`h-1.5 w-1.5 rounded-none ${
+                                mapping.enabled ? "bg-emerald-400" : "bg-zinc-500"
                               }`}
                             />
                             {mapping.enabled ? "Enabled" : "Disabled"}
                           </span>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-                          <span class="font-mono text-neutral-300">
+                        <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                          <span class="font-mono text-zinc-300">
                             {mapping.githubOwner}/{mapping.githubRepo}
                           </span>
-                          <span aria-hidden="true" class="text-neutral-600">
+                          <span aria-hidden="true" class="text-zinc-600">
                             ·
                           </span>
-                          <span class="inline-flex items-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/90 px-2 py-0.5 font-mono text-[11px] text-neutral-300">
-                            <span class="text-neutral-500">base</span>
+                          <span class="inline-flex items-center gap-1 rounded-none border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                            <span class="uppercase tracking-[0.06em] text-zinc-500">base</span>
                             <span>{mapping.defaultBranch}</span>
                           </span>
                         </div>
