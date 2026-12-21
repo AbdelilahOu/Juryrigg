@@ -64,9 +64,9 @@ export function StatusBadge(props: StatusBadgeProps): JSX.Element {
   return (
     <span
       data-status={props.status}
-      class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tracking-tight ${meta().badgeClass} ${props.class ?? ""}`}
+      class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-tight tabular-nums ${meta().badgeClass} ${props.class ?? ""}`}
     >
-      <span aria-hidden="true" class={`h-1.5 w-1.5 rounded-full ${meta().dotClass}`} />
+      <span aria-hidden="true" class={`h-1.5 w-1.5 shrink-0 rounded-full ${meta().dotClass}`} />
       <span>{meta().label}</span>
     </span>
   );

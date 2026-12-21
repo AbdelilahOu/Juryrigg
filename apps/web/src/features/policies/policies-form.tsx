@@ -55,6 +55,25 @@ const policiesSchema = z
     }
   });
 
+function getThresholdLabel(threshold: number): { text: string; badgeClass: string } {
+  if (threshold < 0.4) {
+    return {
+      text: "Broad",
+      badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    };
+  }
+  if (threshold <= 0.75) {
+    return {
+      text: "Balanced",
+      badgeClass: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+    };
+  }
+  return {
+    text: "Strict",
+    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  };
+}
+
 export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
   const [approvalEmail, setApprovalEmail] = createSignal(props.initialValues.approvalEmail);
   const [emailNotificationsEnabled, setEmailNotificationsEnabled] = createSignal(
@@ -100,6 +119,14 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
     return Math.min(0.95, Math.max(0.1, parsed));
   };
 
+  const estimatedMaxOps = () => {
+    const parsed = Number(maxFilesPerIncident());
+    const clamped = Number.isFinite(parsed) ? Math.min(20, Math.max(1, Math.round(parsed))) : 1;
+    return (clamped * 0.01).toFixed(2);
+  };
+
+  const sensitivityMeta = () => getThresholdLabel(numericThreshold());
+
   const isBusy = () => Boolean(props.isSaving) || isSubmitting();
 
   const handleSubmit = async (event: SubmitEvent & { currentTarget: HTMLFormElement }) => {
@@ -136,19 +163,20 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
     <form onSubmit={handleSubmit} novalidate class="space-y-6">
       <Card
         title="Approval Notifications"
-        description="Configure where Juryrigg sends human-in-the-loop diagnosis and patch approval requests."
+        description="Juryrigg pauses its workflow after proposing a fix and waits for explicit human approval before pushing any branch or opening a PR."
       >
         <div class="space-y-4">
-          <div class="flex items-start justify-between gap-4 rounded-lg border border-neutral-800 bg-neutral-950/60 p-4">
-            <div class="space-y-0.5">
+          <div class="flex items-start justify-between gap-4 rounded-lg border border-neutral-800/90 bg-neutral-950/65 p-4">
+            <div class="space-y-1">
               <label
                 for="email-notifications-enabled"
-                class="block text-sm font-medium text-neutral-100"
+                class="block text-sm font-medium tracking-tight text-neutral-100"
               >
                 Enable Email Notifications
               </label>
-              <p class="text-xs text-neutral-400">
-                Send an email with proposed diffs and Approve / Reject links for each incident.
+              <p class="text-xs leading-relaxed text-neutral-400">
+                Email the root-cause diagnosis, unified diff, and one-time Approve / Reject links as
+                soon as a fix is ready for review.
               </p>
             </div>
             <input
@@ -160,7 +188,7 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                 clearFeedback();
                 setEmailNotificationsEnabled(event.currentTarget.checked);
               }}
-              class="mt-0.5 h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-indigo-500 focus:ring-indigo-500"
+              class="mt-0.5 h-4 w-4 cursor-pointer rounded border-neutral-600 bg-neutral-900 accent-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
             />
           </div>
 
@@ -177,7 +205,8 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
               }}
             />
             <FieldDescription>
-              Every repository mutation still requires explicit human approval.
+              Where Juryrigg sends human-in-the-loop patch approval emails. No branch is created or
+              pushed until someone clicks Approve, and Juryrigg never merges PRs automatically.
             </FieldDescription>
           </Field>
         </div>
@@ -185,30 +214,44 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
 
       <Card
         title="Diagnosis & Artifacts Guardrails"
-        description="Tune Clef 2 triage confidence and cap how many repository files Juryrigg reads per incident."
+        description="Control how selective Clef 2 is before inspecting your code, and cap read-only Cloudflare Artifacts usage per incident."
       >
-        <div class="space-y-5">
-          <Field name="patchableThreshold" class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
+        <div class="space-y-6">
+          <Field name="patchableThreshold" class="space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <FieldLabel>Clef 2 Patchable Threshold</FieldLabel>
-              <span class="rounded border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs text-indigo-300">
-                {numericThreshold().toFixed(2)}
-              </span>
+              <div class="flex items-center gap-2">
+                <span
+                  class={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${sensitivityMeta().badgeClass}`}
+                >
+                  {sensitivityMeta().text}
+                </span>
+                <span class="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs tabular-nums text-indigo-300">
+                  {numericThreshold().toFixed(2)}
+                </span>
+              </div>
             </div>
             <div class="grid gap-3 sm:grid-cols-[1fr_7rem] sm:items-center">
-              <input
-                aria-label="Clef 2 Patchable Threshold Slider"
-                type="range"
-                min="0.1"
-                max="0.95"
-                step="0.05"
-                value={numericThreshold()}
-                onInput={(event) => {
-                  clearFeedback();
-                  setPatchableThreshold(event.currentTarget.value);
-                }}
-                class="w-full accent-indigo-500"
-              />
+              <div class="space-y-1">
+                <input
+                  aria-label="Clef 2 Patchable Threshold Slider"
+                  type="range"
+                  min="0.1"
+                  max="0.95"
+                  step="0.05"
+                  value={numericThreshold()}
+                  onInput={(event) => {
+                    clearFeedback();
+                    setPatchableThreshold(event.currentTarget.value);
+                  }}
+                  class="w-full cursor-pointer accent-indigo-500"
+                />
+                <div class="flex items-center justify-between font-mono text-[10px] text-neutral-500">
+                  <span>0.10 · Catch more</span>
+                  <span>0.50 · Balanced</span>
+                  <span>0.95 · Strict</span>
+                </div>
+              </div>
               <Input
                 id="patchable-threshold"
                 type="number"
@@ -220,31 +263,41 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                   clearFeedback();
                   setPatchableThreshold(next);
                 }}
-                class="py-1.5 font-mono"
+                class="py-1.5 font-mono tabular-nums"
               />
             </div>
             <FieldDescription>
-              Minimum Clef 2 confidence (0.10–0.95) required before proceeding to patch generation.
+              Clef 2 scores each incoming alert (0.10–0.95) to filter out transient network blips
+              and infra noise before reading your repository. Lower values investigate more alerts;
+              higher values only trigger diagnosis when Clef 2 is highly confident it is a fixable
+              code bug.
             </FieldDescription>
           </Field>
 
           <Field name="maxFilesPerIncident">
             <FieldLabel>Max Files Per Incident</FieldLabel>
-            <Input
-              id="max-files-per-incident"
-              type="number"
-              min="1"
-              max="20"
-              step="1"
-              value={maxFilesPerIncident()}
-              onValueChange={(next) => {
-                clearFeedback();
-                setMaxFilesPerIncident(next);
-              }}
-              class="max-w-36 font-mono"
-            />
+            <div class="flex flex-wrap items-center gap-3">
+              <Input
+                id="max-files-per-incident"
+                type="number"
+                min="1"
+                max="20"
+                step="1"
+                value={maxFilesPerIncident()}
+                onValueChange={(next) => {
+                  clearFeedback();
+                  setMaxFilesPerIncident(next);
+                }}
+                class="max-w-36 font-mono tabular-nums"
+              />
+              <span class="rounded-md border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 font-mono text-[11px] tabular-nums text-sky-300">
+                Up to ~{estimatedMaxOps()} Artifacts ops / incident
+              </span>
+            </div>
             <FieldDescription>
-              Upper limit (1–20) on Cloudflare Artifacts file reads during diagnosis.
+              Caps how many source files (1–20) Juryrigg may read via read-only Cloudflare Artifacts
+              (0.01 ops per file) during diagnosis. Keeps latency low and protects your free-tier
+              quota while leaving enough context for multi-file bugs.
             </FieldDescription>
           </Field>
         </div>

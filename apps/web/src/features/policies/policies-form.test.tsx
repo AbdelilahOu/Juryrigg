@@ -15,8 +15,8 @@ describe("PoliciesForm", () => {
     cleanup();
   });
 
-  it("renders initial policy values", () => {
-    const { getByLabelText } = render(() => (
+  it("renders initial policy values with plain-English guardrails and live estimates", async () => {
+    const { getByLabelText, getByText } = render(() => (
       <PoliciesForm initialValues={defaultValues} onSubmit={vi.fn()} />
     ));
 
@@ -29,6 +29,16 @@ describe("PoliciesForm", () => {
     expect(notificationsCheckbox.checked).toBe(true);
     expect(thresholdInput.value).toBe("0.7");
     expect(maxFilesInput.value).toBe("8");
+
+    expect(getByText("Balanced")).toBeTruthy();
+    expect(getByText("Up to ~0.08 Artifacts ops / incident")).toBeTruthy();
+    expect(getByText(/never merges PRs automatically/i)).toBeTruthy();
+
+    await fireEvent.input(thresholdInput, { target: { value: "0.9" } });
+    await fireEvent.input(maxFilesInput, { target: { value: "12" } });
+
+    expect(getByText("Strict")).toBeTruthy();
+    expect(getByText("Up to ~0.12 Artifacts ops / incident")).toBeTruthy();
   });
 
   it("edits fields, submits updated values, and shows save feedback", async () => {

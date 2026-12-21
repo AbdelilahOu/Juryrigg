@@ -25,10 +25,11 @@ const sampleMappings: ServiceMappingItem[] = [
 describe("ServiceMappingsPanel", () => {
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
-  it("renders an empty state when no mappings exist", () => {
-    const { getByText } = render(() => (
+  it("renders onboarding explainer, realistic placeholders, and an empty state when no projects exist", () => {
+    const { getByLabelText, getByText } = render(() => (
       <ServiceMappingsPanel
         mappings={[]}
         onCreate={vi.fn()}
@@ -37,10 +38,56 @@ describe("ServiceMappingsPanel", () => {
       />
     ));
 
-    expect(getByText("No service mappings yet")).toBeTruthy();
+    expect(getByText("Why link your projects?")).toBeTruthy();
+    expect(getByText("Connected Projects")).toBeTruthy();
+    expect(getByText("No connected projects yet")).toBeTruthy();
+
+    expect((getByLabelText("Service Name") as HTMLInputElement).placeholder).toBe(
+      "AbdelilahOu/Ar7al.dev",
+    );
+    expect((getByLabelText("GitHub Owner") as HTMLInputElement).placeholder).toBe("AbdelilahOu");
+    expect((getByLabelText("GitHub Repo") as HTMLInputElement).placeholder).toBe("Ar7al.dev");
+    expect((getByLabelText("Default Branch") as HTMLInputElement).placeholder).toBe("main");
   });
 
-  it("lists existing mappings with repo and branch details", () => {
+  it("renders copyable GitHub and Cloudflare webhook endpoints", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { getByRole, getByText } = render(() => (
+      <ServiceMappingsPanel
+        mappings={[]}
+        onCreate={vi.fn()}
+        onToggleEnabled={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    ));
+
+    const githubUrlNode = getByText(/\/webhooks\/github$/);
+    const cloudflareUrlNode = getByText(/\/webhooks\/cloudflare$/);
+    expect(githubUrlNode.textContent).toMatch(/^https?:\/\/.+\/webhooks\/github$/);
+    expect(cloudflareUrlNode.textContent).toMatch(/^https?:\/\/.+\/webhooks\/cloudflare$/);
+
+    const copyGithubBtn = getByRole("button", { name: "Copy GitHub Webhook URL" });
+    await fireEvent.click(copyGithubBtn);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(githubUrlNode.textContent);
+      expect(copyGithubBtn.textContent).toContain("Copied");
+    });
+
+    const copyCloudflareBtn = getByRole("button", { name: "Copy Cloudflare Webhook URL" });
+    await fireEvent.click(copyCloudflareBtn);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(cloudflareUrlNode.textContent);
+    });
+  });
+
+  it("lists existing connected projects with repo and branch details", () => {
     const { getByText } = render(() => (
       <ServiceMappingsPanel
         mappings={sampleMappings}
@@ -50,6 +97,7 @@ describe("ServiceMappingsPanel", () => {
       />
     ));
 
+    expect(getByText("2 projects")).toBeTruthy();
     expect(getByText("api-worker")).toBeTruthy();
     expect(getByText("acme-org/api-service")).toBeTruthy();
     expect(getByText("main")).toBeTruthy();
@@ -61,7 +109,7 @@ describe("ServiceMappingsPanel", () => {
     expect(getByText("Disabled")).toBeTruthy();
   });
 
-  it("validates required fields and submits a new mapping", async () => {
+  it("validates required fields and submits a new project connection", async () => {
     const onCreate = vi.fn(async () => {});
     const { getByLabelText, getByRole } = render(() => (
       <ServiceMappingsPanel
@@ -72,7 +120,7 @@ describe("ServiceMappingsPanel", () => {
       />
     ));
 
-    const submitButton = getByRole("button", { name: "Add Mapping" });
+    const submitButton = getByRole("button", { name: "Connect Project" });
 
     // Empty submission triggers validation error
     await fireEvent.click(submitButton);
@@ -109,7 +157,7 @@ describe("ServiceMappingsPanel", () => {
     });
   });
 
-  it("toggles enabled state for a mapping", async () => {
+  it("toggles enabled state for a connected project", async () => {
     const onToggleEnabled = vi.fn(async () => {});
     const { getByRole } = render(() => (
       <ServiceMappingsPanel
@@ -137,7 +185,7 @@ describe("ServiceMappingsPanel", () => {
     });
   });
 
-  it("confirms deletion in an alert dialog before deleting a mapping", async () => {
+  it("confirms deletion in an alert dialog before disconnecting a project", async () => {
     const onDelete = vi.fn(async () => {});
     const { getByRole } = render(() => (
       <ServiceMappingsPanel
@@ -151,7 +199,7 @@ describe("ServiceMappingsPanel", () => {
     const deleteButton = getByRole("button", { name: "Delete api-worker" });
     await fireEvent.click(deleteButton);
 
-    // Canceling leaves the mapping intact
+    // Canceling leaves the project intact
     await fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(onDelete).not.toHaveBeenCalled();
     await waitFor(() => {

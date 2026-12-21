@@ -113,6 +113,44 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
     return counts;
   });
 
+  const kpiItems = createMemo(() => {
+    const counts = statusCounts();
+    return [
+      {
+        id: "total",
+        label: "Total",
+        value: counts.all,
+        caption: "Tracked incidents",
+        dotClass: "bg-indigo-400",
+        valueClass: "text-neutral-100",
+      },
+      {
+        id: "awaiting_approval",
+        label: "Awaiting Approval",
+        value: counts.awaiting_approval,
+        caption: "Pending human review",
+        dotClass: "bg-amber-400",
+        valueClass: counts.awaiting_approval > 0 ? "text-amber-300" : "text-neutral-100",
+      },
+      {
+        id: "patched",
+        label: "Patched",
+        value: counts.patched,
+        caption: "Fix PRs opened",
+        dotClass: "bg-violet-400",
+        valueClass: counts.patched > 0 ? "text-violet-300" : "text-neutral-100",
+      },
+      {
+        id: "dismissed_triaged",
+        label: "Dismissed / Triaged",
+        value: counts.dismissed + counts.rejected,
+        caption: "Closed without PR",
+        dotClass: "bg-neutral-400",
+        valueClass: "text-neutral-200",
+      },
+    ] as const;
+  });
+
   const filteredIncidents = createMemo(() => {
     const filter = activeFilter();
     if (filter === "all") {
@@ -122,7 +160,33 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
   });
 
   return (
-    <div class="space-y-4">
+    <div class="space-y-5">
+      <section aria-label="Incident summary" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <For each={kpiItems()}>
+          {(kpi) => (
+            <div
+              data-kpi={kpi.id}
+              class="rounded-xl border border-neutral-800/90 bg-neutral-900/55 px-4 py-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]"
+            >
+              <div class="flex items-center gap-2">
+                <span aria-hidden="true" class={`h-1.5 w-1.5 rounded-full ${kpi.dotClass}`} />
+                <span class="text-[11px] font-medium tracking-tight text-neutral-400">
+                  {kpi.label}
+                </span>
+              </div>
+              <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span
+                  class={`font-mono text-2xl font-semibold tracking-tight tabular-nums ${kpi.valueClass}`}
+                >
+                  {kpi.value}
+                </span>
+                <span class="truncate text-[11px] text-neutral-500">{kpi.caption}</span>
+              </div>
+            </div>
+          )}
+        </For>
+      </section>
+
       <Tabs
         value={activeFilter()}
         onValueChange={(next) => {
@@ -140,10 +204,10 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                 <TabsTab value={tab.value}>
                   <span>{tab.label}</span>
                   <span
-                    class={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                    class={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
                       isSelected()
                         ? "bg-indigo-500/25 text-indigo-200"
-                        : "bg-neutral-800 text-neutral-400"
+                        : "bg-neutral-800/90 text-neutral-400"
                     }`}
                   >
                     {count()}
@@ -178,21 +242,39 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
           <Show
             when={filteredIncidents().length > 0}
             fallback={
-              <EmptyState
-                title={
-                  props.incidents.length === 0
-                    ? "No incidents recorded yet"
-                    : "No incidents match this filter"
+              <Show
+                when={props.incidents.length === 0}
+                fallback={
+                  <EmptyState
+                    title="No incidents match this filter"
+                    description="Try switching to another status tab or reset to view all tracked incidents."
+                    action={
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setActiveFilter("all");
+                        }}
+                      >
+                        Show all incidents
+                      </Button>
+                    }
+                  />
                 }
-                description={
-                  props.incidents.length === 0
-                    ? "Incoming Cloudflare Logpush exceptions and failing GitHub webhook events will appear here."
-                    : "Try switching to another status tab to inspect other incidents."
-                }
-              />
+              >
+                <EmptyState
+                  title="No incidents recorded yet"
+                  description="Connect a project and point your GitHub or Cloudflare webhooks at Juryrigg. Incoming runtime exceptions and failing PRs will appear here automatically."
+                  action={
+                    <Button href="/dashboard/services" variant="primary" size="sm">
+                      Connect your first project
+                    </Button>
+                  }
+                />
+              </Show>
             }
           >
-            <ul class="divide-y divide-neutral-800">
+            <ul class="divide-y divide-neutral-800/80">
               <For each={filteredIncidents()}>
                 {(incident) => {
                   const repoLabel = () => formatRepoLabel(incident);
@@ -202,40 +284,42 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                       : null;
 
                   return (
-                    <li class="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
-                      <div class="min-w-0 flex-1 space-y-1.5">
+                    <li class="group -mx-2 flex flex-col gap-3 rounded-lg px-2 py-4 transition-colors first:pt-2 last:pb-2 hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between">
+                      <div class="min-w-0 flex-1 space-y-2">
                         <div class="flex flex-wrap items-center gap-2">
                           <StatusBadge status={incident.status} />
                           <Show when={incident.serviceName}>
                             {(service) => (
-                              <span class="rounded border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs text-neutral-200">
+                              <span class="rounded-md border border-neutral-800 bg-neutral-950/90 px-2 py-0.5 font-mono text-[11px] text-neutral-200">
                                 {service()}
                               </span>
                             )}
                           </Show>
                           <Show when={repoLabel()}>
                             {(repo) => (
-                              <span class="font-mono text-xs text-neutral-400">{repo()}</span>
+                              <span class="font-mono text-[11px] text-neutral-400">{repo()}</span>
                             )}
                           </Show>
                         </div>
 
-                        <div>
+                        <div class="space-y-1">
                           <a
                             href={`/dashboard/incidents/${encodeURIComponent(incident.id)}`}
-                            class="text-sm font-semibold text-neutral-100 transition-colors hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                            class="block text-sm font-semibold tracking-tight text-neutral-100 transition-colors hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
                           >
                             {incident.title}
                           </a>
-                          <p class="mt-0.5 line-clamp-2 font-mono text-xs text-neutral-400">
+                          <p class="line-clamp-2 font-mono text-xs leading-relaxed text-neutral-400">
                             {incident.errorMessage}
                           </p>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
-                          <span>{formatSourceLabel(incident.source)}</span>
+                        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-neutral-500">
+                          <span class="rounded border border-neutral-800/80 bg-neutral-950/70 px-1.5 py-0.5 text-neutral-400">
+                            {formatSourceLabel(incident.source)}
+                          </span>
                           <span aria-hidden="true">·</span>
-                          <span>
+                          <span class="font-mono tabular-nums text-neutral-400">
                             {incident.occurrenceCount}{" "}
                             {incident.occurrenceCount === 1 ? "occurrence" : "occurrences"}
                           </span>
@@ -243,14 +327,14 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                             {(timestamp) => (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span>Last seen {timestamp()}</span>
+                                <span class="tabular-nums">Last seen {timestamp()}</span>
                               </>
                             )}
                           </Show>
                         </div>
                       </div>
 
-                      <div class="flex shrink-0 items-center gap-2">
+                      <div class="flex shrink-0 items-center gap-2 sm:pt-0.5">
                         <Show when={safePrUrl()}>
                           {(prUrl) => (
                             <Button

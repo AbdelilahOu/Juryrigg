@@ -160,14 +160,14 @@ export function DiffViewer(props: DiffViewerProps): JSX.Element {
 
   return (
     <div
-      class={`overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 ${props.class ?? ""}`}
+      class={`overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-950 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] ${props.class ?? ""}`}
     >
-      <div class="flex items-center justify-between gap-3 border-b border-neutral-800 bg-neutral-900/70 px-4 py-2.5">
+      <div class="flex items-center justify-between gap-3 border-b border-neutral-800/80 bg-neutral-900/70 px-4 py-2.5">
         <span class="font-mono text-xs font-medium text-neutral-200">
           {props.title ?? "Unified Diff"}
         </span>
         <Show when={lines().length > 0}>
-          <div class="flex items-center gap-2 font-mono text-xs">
+          <div class="flex items-center gap-2 font-mono text-xs tabular-nums">
             <span class="text-emerald-400">+{stats().additions}</span>
             <span class="text-rose-400">-{stats().deletions}</span>
           </div>
@@ -188,13 +188,13 @@ export function DiffViewer(props: DiffViewerProps): JSX.Element {
                   <tr data-line-type={line.type} class={LINE_ROW_CLASS[line.type]}>
                     <td
                       aria-hidden="true"
-                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right text-neutral-600"
+                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right tabular-nums text-neutral-600"
                     >
                       {line.oldLineNumber ?? ""}
                     </td>
                     <td
                       aria-hidden="true"
-                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right text-neutral-600"
+                      class="w-10 select-none border-r border-neutral-800/70 px-2 py-0.5 text-right tabular-nums text-neutral-600"
                     >
                       {line.newLineNumber ?? ""}
                     </td>
