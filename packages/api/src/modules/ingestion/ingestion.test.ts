@@ -129,35 +129,282 @@ function createFakeIncidentRepository(): {
   };
 }
 
-describe("ingestion strict Zod schemas", () => {
-  it("rejects unknown extra fields on Cloudflare Logpush payloads", () => {
-    expect(() =>
-      cloudflareLogpushEventSchema.parse({
-        scriptName: "test-worker-api",
-        outcome: "exception",
-        eventTimestampMs: 1766232000000,
-        unexpectedField: "should-fail",
-      }),
-    ).toThrow(ZodError);
+describe("ingestion Zod schemas", () => {
+  it("strips unknown extra fields on realistic Cloudflare Logpush payloads", async () => {
+    const parsed = cloudflareLogpushEventSchema.parse({
+      scriptName: "test-worker-api",
+      outcome: "exception",
+      eventTimestampMs: 1766232000000,
+      diagnosticsChannelEvents: [{ channel: "fetch", timestamp: 1766232000010 }],
+      dispatchNamespace: "prod-namespace",
+      truncated: false,
+      wallTimeMs: 48,
+      cpuTimeMs: 12,
+      exceptions: [
+        {
+          name: "TypeError",
+          message: "Cannot read properties of null (reading 'id')",
+          timestampMs: 1766232000005,
+          extraExceptionMeta: "ignored",
+        },
+      ],
+      logs: [
+        {
+          level: "error",
+          message: ["Unhandled error in worker"],
+          timestampMs: 1766232000004,
+          extraLogMeta: { workerId: "w-123" },
+        },
+      ],
+      event: {
+        request: {
+          method: "POST",
+          url: "https://api.example.test/v1/charge",
+          headers: { "user-agent": "synthetic-client" },
+          cf: { colo: "SJC" },
+        },
+        response: {
+          status: 500,
+          extraResponseField: true,
+        },
+        extraEventField: "strip-me",
+      },
+      scriptVersion: {
+        id: "ver-100",
+        tag: "a1b2c3d4e5f6",
+        deploymentId: "dep-999",
+      },
+    });
+
+    expect(parsed.scriptName).toBe("test-worker-api");
+    expect("diagnosticsChannelEvents" in parsed).toBe(false);
+    expect("dispatchNamespace" in parsed).toBe(false);
+    expect("extraExceptionMeta" in (parsed.exceptions[0] ?? {})).toBe(false);
+    expect("extraLogMeta" in (parsed.logs[0] ?? {})).toBe(false);
+    expect("cf" in (parsed.event?.request ?? {})).toBe(false);
+    expect("extraResponseField" in (parsed.event?.response ?? {})).toBe(false);
+    expect("deploymentId" in (parsed.scriptVersion ?? {})).toBe(false);
+
+    const normalized = await normalizeCloudflareLogpushEvent({
+      scriptName: "test-worker-api",
+      outcome: "exception",
+      eventTimestampMs: 1766232000000,
+      diagnosticsChannelEvents: [],
+      exceptions: [
+        {
+          name: "TypeError",
+          message: "Cannot read properties of null (reading 'id')",
+          timestampMs: 1766232000005,
+        },
+      ],
+    });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.serviceName).toBe("test-worker-api");
   });
 
-  it("rejects unknown extra fields on GitHub webhook payloads", () => {
-    expect(() =>
-      githubPullRequestWebhookSchema.parse({
-        action: "opened",
-        number: 42,
-        pull_request: {
-          number: 42,
-          title: "Fix null pointer in checkout",
-          state: "open",
-          head: { sha: "a1b2c3d4e5f60718293a", ref: "fix/checkout" },
-          base: { sha: "00112233445566778899", ref: "main" },
+  it("strips unknown extra fields and accepts nullish optional fields on realistic GitHub pull_request payloads", async () => {
+    const realisticPayload = {
+      action: "opened",
+      number: 52,
+      pull_request: {
+        id: 202652,
+        node_id: "PR_kwDOExample52",
+        number: 52,
+        title: "Fix null pointer in checkout",
+        state: "open",
+        draft: null,
+        body: null,
+        html_url: null,
+        created_at: null,
+        updated_at: null,
+        user: { login: "test-user-1", id: 77 },
+        labels: [],
+        head: {
+          sha: "a1b2c3d4e5f60718293a",
+          ref: "fix/checkout",
+          label: "acme-test:fix/checkout",
+          repo: { id: 1001, name: "billing-worker" },
         },
-        repository: SYNTHETIC_REPO,
-        extraProp: true,
-      }),
-    ).toThrow(ZodError);
+        base: {
+          sha: "00112233445566778899",
+          ref: "main",
+          label: "acme-test:main",
+        },
+      },
+      repository: {
+        ...SYNTHETIC_REPO,
+        node_id: "R_kgDOExample",
+        private: true,
+        default_branch: null,
+        html_url: null,
+        owner: {
+          login: "acme-test",
+          id: 500,
+          node_id: "O_kgDOAcme",
+          type: "Organization",
+        },
+      },
+      sender: { login: "test-user-1", id: 77, type: "User" },
+      organization: { login: "acme-test", id: 500 },
+      installation: { id: 99999, node_id: "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9u" },
+    };
 
+    const parsed = githubPullRequestWebhookSchema.parse(realisticPayload);
+    expect(parsed.number).toBe(52);
+    expect("sender" in parsed).toBe(false);
+    expect("organization" in parsed).toBe(false);
+    expect("node_id" in parsed.repository).toBe(false);
+    expect("node_id" in parsed.pull_request).toBe(false);
+    expect("label" in parsed.pull_request.head).toBe(false);
+
+    const normalized = await normalizeGitHubPullRequestEvent(realisticPayload, { now: FIXED_NOW });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.prNumber).toBe(52);
+    expect(normalized?.occurredAt).toBe("2026-12-20T12:00:00.000Z");
+  });
+
+  it("strips unknown extra fields and accepts nullish optional fields on realistic GitHub check_run payloads", async () => {
+    const realisticPayload = {
+      action: "completed",
+      check_run: {
+        id: 9001,
+        node_id: "CR_kwDOExample9001",
+        name: "unit-tests",
+        head_sha: "a1b2c3d4e5f60718293a",
+        external_id: "ext-9001",
+        status: "completed",
+        conclusion: "failure",
+        html_url: null,
+        started_at: null,
+        completed_at: "2026-12-20T12:20:00.000Z",
+        output: {
+          title: null,
+          summary: "1 test failed",
+          text: null,
+          annotations_count: 1,
+          annotations_url: "https://api.github.example.test/annotations",
+        },
+        check_suite: {
+          id: 4444,
+          node_id: "CS_kwDOExample",
+          head_branch: "fix/checkout",
+        },
+        app: {
+          id: 15368,
+          slug: "github-actions",
+          name: "GitHub Actions",
+        },
+        pull_requests: [
+          {
+            id: 202652,
+            number: 52,
+            url: "https://api.github.example.test/repos/acme-test/billing-worker/pulls/52",
+          },
+        ],
+      },
+      repository: {
+        ...SYNTHETIC_REPO,
+        node_id: "R_kgDOExample",
+      },
+      sender: { login: "test-bot", id: 88, type: "Bot" },
+      organization: { login: "acme-test", id: 500 },
+    };
+
+    const parsed = githubCheckRunWebhookSchema.parse(realisticPayload);
+    expect(parsed.check_run.id).toBe(9001);
+    expect("sender" in parsed).toBe(false);
+    expect("app" in parsed.check_run).toBe(false);
+    expect("check_suite" in parsed.check_run).toBe(false);
+    expect("annotations_count" in (parsed.check_run.output ?? {})).toBe(false);
+    expect("url" in (parsed.check_run.pull_requests[0] ?? {})).toBe(false);
+
+    const normalized = await normalizeGitHubCheckRunEvent(realisticPayload, { now: FIXED_NOW });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.prNumber).toBe(52);
+    expect(normalized?.errorMessage).toBe("1 test failed");
+
+    const nullOutputAndOmittedConclusion = githubCheckRunWebhookSchema.parse({
+      action: "created",
+      check_run: {
+        id: 9002,
+        name: "lint",
+        head_sha: "a1b2c3d4e5f60718293a",
+        status: "queued",
+        output: null,
+      },
+      repository: SYNTHETIC_REPO,
+    });
+    expect(nullOutputAndOmittedConclusion.check_run.conclusion).toBeNull();
+    expect(nullOutputAndOmittedConclusion.check_run.output).toBeNull();
+  });
+
+  it("strips unknown extra fields and accepts nullish optional fields on realistic GitHub workflow_run payloads", async () => {
+    const realisticPayload = {
+      action: "completed",
+      workflow: {
+        id: 3001,
+        node_id: "W_kwDOExample",
+        name: "CI",
+        path: ".github/workflows/ci.yml",
+      },
+      workflow_run: {
+        id: 7001,
+        node_id: "WFR_kwDOExample7001",
+        name: "CI",
+        head_sha: "abcdef1234567",
+        head_branch: null,
+        event: null,
+        status: "completed",
+        conclusion: "failure",
+        display_title: null,
+        html_url: null,
+        created_at: null,
+        updated_at: null,
+        run_number: 104,
+        run_attempt: 1,
+        actor: { login: "test-user-1", id: 77 },
+        triggering_actor: { login: "test-user-1", id: 77 },
+        pull_requests: [
+          {
+            number: 52,
+            url: "https://api.github.example.test/repos/acme-test/billing-worker/pulls/52",
+          },
+        ],
+      },
+      repository: {
+        ...SYNTHETIC_REPO,
+        node_id: "R_kgDOExample",
+      },
+      sender: { login: "test-user-1", id: 77 },
+      organization: { login: "acme-test", id: 500 },
+    };
+
+    const parsed = githubWorkflowRunWebhookSchema.parse(realisticPayload);
+    expect(parsed.workflow_run.id).toBe(7001);
+    expect("sender" in parsed).toBe(false);
+    expect("workflow" in parsed).toBe(false);
+    expect("actor" in parsed.workflow_run).toBe(false);
+    expect("url" in (parsed.workflow_run.pull_requests[0] ?? {})).toBe(false);
+
+    const normalized = await normalizeGitHubWorkflowRunEvent(realisticPayload, { now: FIXED_NOW });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.prNumber).toBe(52);
+    expect(normalized?.occurredAt).toBe("2026-12-20T12:00:00.000Z");
+
+    const omittedConclusion = githubWorkflowRunWebhookSchema.parse({
+      action: "requested",
+      workflow_run: {
+        id: 7002,
+        name: "CI",
+        head_sha: "abcdef1234567",
+        status: "queued",
+      },
+      repository: SYNTHETIC_REPO,
+    });
+    expect(omittedConclusion.workflow_run.conclusion).toBeNull();
+  });
+
+  it("still rejects malformed required fields on GitHub webhook payloads", () => {
     expect(() =>
       githubCheckRunWebhookSchema.parse({
         action: "completed",
@@ -171,37 +418,34 @@ describe("ingestion strict Zod schemas", () => {
         repository: SYNTHETIC_REPO,
       }),
     ).toThrow(ZodError);
-
-    expect(() =>
-      githubWorkflowRunWebhookSchema.parse({
-        action: "completed",
-        workflow_run: {
-          id: 7001,
-          name: "CI",
-          head_sha: "abcdef1234567",
-          status: "completed",
-          conclusion: "failure",
-          rogueField: 123,
-        },
-        repository: SYNTHETIC_REPO,
-      }),
-    ).toThrow(ZodError);
   });
 
-  it("rejects invalid fingerprints in NormalizedIncidentEvent", () => {
+  it("keeps NormalizedIncidentEvent strict by rejecting invalid fingerprints and unknown fields", () => {
+    const validEvent = {
+      source: "cloudflare_logpush",
+      serviceName: "test-worker-api",
+      githubOwner: null,
+      githubRepo: null,
+      title: "Unhandled error",
+      errorMessage: "TypeError: cannot read property id",
+      stackTrace: null,
+      commitSha: null,
+      prNumber: null,
+      occurredAt: "2026-12-20T12:00:00.000Z",
+      fingerprint: "a".repeat(64),
+    };
+
     expect(() =>
       normalizedIncidentEventSchema.parse({
-        source: "cloudflare_logpush",
-        serviceName: "test-worker-api",
-        githubOwner: null,
-        githubRepo: null,
-        title: "Unhandled error",
-        errorMessage: "TypeError: cannot read property id",
-        stackTrace: null,
-        commitSha: null,
-        prNumber: null,
-        occurredAt: "2026-12-20T12:00:00.000Z",
+        ...validEvent,
         fingerprint: "too-short",
+      }),
+    ).toThrow(ZodError);
+
+    expect(() =>
+      normalizedIncidentEventSchema.parse({
+        ...validEvent,
+        unexpectedField: "should-fail",
       }),
     ).toThrow(ZodError);
   });
