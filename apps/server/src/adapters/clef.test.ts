@@ -131,7 +131,7 @@ describe("Clef 2 triage adapter", () => {
     });
   });
 
-  it("strictly rejects malformed, out-of-range, or extra-key Clef 2 responses", () => {
+  it("rejects malformed or out-of-range Clef 2 responses", () => {
     expect(() => parseClefTriageResponse(null)).toThrowError(ClefAdapterError);
     expect(() => parseClefTriageResponse({ answers: {} })).toThrowError(ClefAdapterError);
 
@@ -144,12 +144,64 @@ describe("Clef 2 triage adapter", () => {
 
     const outOfRangeScore = makeValidRawResponse({ score: 4.2 });
     expect(() => parseClefTriageResponse(outOfRangeScore)).toThrowError(ClefAdapterError);
+  });
 
-    const withExtraKey = {
-      ...makeValidRawResponse(),
-      unexpected: true,
+  it("accepts Clef 2 responses with extra metadata keys such as answers.severity.legend", () => {
+    const base = makeValidRawResponse({ choice: "code_bug", noul: 0.88, score: 2.4 });
+    const withExtras = {
+      ...base,
+      request_id: "req-test-123",
+      answers: {
+        ...base.answers,
+        extra_question: { type: "noul", noul: 0.5 },
+        error_category: {
+          ...base.answers.error_category,
+          probabilities: {
+            ...base.answers.error_category.probabilities,
+            other: 0.0,
+          },
+          metadata: { latency_ms: 12 },
+        },
+        is_patchable_in_code: {
+          ...base.answers.is_patchable_in_code,
+          confidence: 0.9,
+        },
+        severity: {
+          ...base.answers.severity,
+          legend: {
+            "0": "Low",
+            "1": "Medium",
+            "2": "High",
+            "3": "Critical",
+          },
+          probabilities: {
+            ...base.answers.severity.probabilities,
+            extra_bucket: 0.0,
+          },
+        },
+      },
+      usage: {
+        ...base.usage,
+        total_tokens: 128,
+      },
     };
-    expect(() => parseClefTriageResponse(withExtraKey)).toThrowError(ClefAdapterError);
+
+    const result = parseClefTriageResponse(withExtras);
+    expect(result).toEqual({
+      model: CLEF_MODEL_ID,
+      errorCategory: "code_bug",
+      categoryProbabilities: {
+        code_bug: 0.91,
+        setup_or_config: 0.03,
+        transient_external: 0.03,
+        not_actionable: 0.03,
+      },
+      categoryConfidence: 0.89,
+      isPatchableInCode: 0.88,
+      severityScore: 2.4,
+      severityLevel: "High",
+      severityConfidence: 0.78,
+    });
   });
 
   it("maps severity scores onto the ordered Low..Critical rubric", () => {
