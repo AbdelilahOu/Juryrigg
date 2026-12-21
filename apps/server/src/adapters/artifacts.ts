@@ -1,4 +1,10 @@
-import type { ArtifactRepoRef, ArtifactsReaderPort } from "@Juryrigg/api/modules/artifacts/index";
+import {
+  formatArtifactRepoKey,
+  resolveMonorepoPath,
+  type ArtifactRepoRef,
+  type ArtifactsReaderPort,
+  type ResolvePathHints,
+} from "@Juryrigg/api/modules/artifacts/index";
 import { log } from "evlog";
 
 const DEFAULT_MAX_IMPORT_POLL_ATTEMPTS = 5;
@@ -6,6 +12,7 @@ const DEFAULT_IMPORT_POLL_DELAY_MS = 250;
 const MAX_IMPORT_POLL_DELAY_MS = 2_000;
 const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
+const GITHUB_JSON_ACCEPT_HEADER = "application/vnd.github+json";
 const GITHUB_RAW_ACCEPT_HEADER = "application/vnd.github.raw+json";
 const GITHUB_USER_AGENT = "Juryrigg";
 
@@ -370,6 +377,78 @@ async function readFileFromGitHubContents(
   }
 }
 
+async function fetchGitHubRepoBlobPaths(
+  repoRef: ArtifactRepoRef,
+  githubToken: string | undefined,
+  apiBaseUrl: string,
+  fetchImpl: typeof fetch,
+): Promise<string[] | null> {
+  const baseUrl = apiBaseUrl.replace(/\/+$/, "");
+  const url = `${baseUrl}/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.repo)}/git/trees/${encodeURIComponent(repoRef.ref)}?recursive=1`;
+
+  const headers: Record<string, string> = {
+    Accept: GITHUB_JSON_ACCEPT_HEADER,
+    "X-GitHub-Api-Version": GITHUB_API_VERSION,
+    "User-Agent": GITHUB_USER_AGENT,
+  };
+  if (githubToken) {
+    headers.Authorization = `Bearer ${githubToken}`;
+  }
+
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers,
+    });
+
+    if (!response.ok) {
+      log.info({
+        adapter: "artifacts",
+        event: "artifacts_github_tree_lookup_miss",
+        owner: repoRef.owner,
+        repo: repoRef.repo,
+        ref: repoRef.ref,
+        status: response.status,
+      });
+      return null;
+    }
+
+    const data = (await response.json()) as {
+      tree?: Array<{ path?: unknown; type?: unknown }>;
+    };
+    if (!Array.isArray(data.tree)) {
+      return null;
+    }
+
+    const blobPaths: string[] = [];
+    for (const entry of data.tree) {
+      if (entry.type === "blob" && typeof entry.path === "string" && entry.path.length > 0) {
+        blobPaths.push(entry.path);
+      }
+    }
+
+    log.info({
+      adapter: "artifacts",
+      event: "artifacts_github_tree_lookup_hit",
+      owner: repoRef.owner,
+      repo: repoRef.repo,
+      ref: repoRef.ref,
+      blobCount: blobPaths.length,
+    });
+
+    return blobPaths;
+  } catch {
+    log.info({
+      adapter: "artifacts",
+      event: "artifacts_github_tree_lookup_error",
+      owner: repoRef.owner,
+      repo: repoRef.repo,
+      ref: repoRef.ref,
+    });
+    return null;
+  }
+}
+
 /**
  * Wraps the Cloudflare `ARTIFACTS` binding into the strictly read-only
  * `ArtifactsReaderPort` using only `repo.readFile()` (0.01 weighted ops/read;
@@ -388,6 +467,7 @@ export function createArtifactsReaderAdapter(
   const normalizedGitHubToken = options.githubToken?.trim() || undefined;
   const githubApiBaseUrl = options.githubApiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const treeCache = new Map<string, Promise<string[] | null>>();
 
   if (!binding) {
     return {
@@ -398,6 +478,9 @@ export function createArtifactsReaderAdapter(
             "Cloudflare Artifacts binding (ARTIFACTS) is not configured.",
           );
         }
+        return null;
+      },
+      async resolvePath(): Promise<string | null> {
         return null;
       },
     };
@@ -457,6 +540,31 @@ export function createArtifactsReaderAdapter(
       }
 
       return null;
+    },
+
+    async resolvePath(
+      repoRef: ArtifactRepoRef,
+      relativePath: string,
+      hints?: ResolvePathHints,
+    ): Promise<string | null> {
+      const cacheKey = formatArtifactRepoKey(repoRef);
+      let pendingTree = treeCache.get(cacheKey);
+      if (!pendingTree) {
+        pendingTree = fetchGitHubRepoBlobPaths(
+          repoRef,
+          normalizedGitHubToken,
+          githubApiBaseUrl,
+          fetchImpl,
+        );
+        treeCache.set(cacheKey, pendingTree);
+      }
+
+      const blobPaths = await pendingTree;
+      if (!blobPaths) {
+        return null;
+      }
+
+      return resolveMonorepoPath(blobPaths, relativePath, hints);
     },
   };
 }

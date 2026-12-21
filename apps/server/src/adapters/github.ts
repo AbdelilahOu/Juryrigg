@@ -82,8 +82,18 @@ export interface FetchFailedCheckLogsInput {
   commitSha: string;
 }
 
+export interface GetPullRequestHeadBranchInput {
+  owner: string;
+  repo: string;
+  prNumber: number;
+}
+
 export interface GitHubCheckLogsPort {
   fetchFailedCheckLogs(input: FetchFailedCheckLogsInput): Promise<string | null>;
+}
+
+export interface GitHubPullRequestMetadataPort {
+  getPullRequestHeadBranch(input: GetPullRequestHeadBranchInput): Promise<string | null>;
 }
 
 export interface GitHubPullRequestPort {
@@ -91,7 +101,9 @@ export interface GitHubPullRequestPort {
   commentOnPullRequest(input: CommentOnPullRequestInput): Promise<CommentOnPullRequestResult>;
 }
 
-export type GitHubAdapter = GitHubPullRequestPort & GitHubCheckLogsPort;
+export type GitHubAdapter = GitHubPullRequestPort &
+  GitHubCheckLogsPort &
+  GitHubPullRequestMetadataPort;
 
 export interface GitHubAdapterOptions {
   token: string | null | undefined;
@@ -456,6 +468,43 @@ export function createGitHubAdapter(options: GitHubAdapterOptions): GitHubAdapte
         }
 
         return extractFailedCheckLogExcerpt(rawLog);
+      } catch {
+        return null;
+      }
+    },
+
+    async getPullRequestHeadBranch(input: GetPullRequestHeadBranchInput): Promise<string | null> {
+      const owner = input.owner.trim();
+      const repo = input.repo.trim();
+      if (!token || !owner || !repo || !Number.isInteger(input.prNumber) || input.prNumber <= 0) {
+        return null;
+      }
+
+      const url = `${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${input.prNumber}`;
+
+      try {
+        const response = await fetchImpl(url, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: GITHUB_ACCEPT_HEADER,
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "User-Agent": GITHUB_USER_AGENT,
+          },
+        });
+        if (!response.ok) {
+          return null;
+        }
+
+        const data = (await response.json()) as {
+          head?: { ref?: unknown };
+        };
+        if (typeof data.head?.ref !== "string") {
+          return null;
+        }
+
+        const normalized = normalizeBranchName(data.head.ref);
+        return normalized.length > 0 ? normalized : null;
       } catch {
         return null;
       }

@@ -417,4 +417,122 @@ describe("Cloudflare Artifacts reader adapter", () => {
       ),
     ).toBeNull();
   });
+
+  it("resolves monorepo paths via GitHub Git Trees API, caches per ref/repo, disambiguates scope hints, and fails closed on ambiguity", async () => {
+    const secretToken = "ghp_tree_lookup_secret_token_999999";
+    const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+
+    const binding: ArtifactsReadOnlyBinding = {
+      async get() {
+        return {
+          async readFile() {
+            return null;
+          },
+        };
+      },
+    };
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      fetchCalls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify({
+          sha: "tree-sha-1",
+          tree: [
+            { path: "apps/server", type: "tree" },
+            { path: "apps/server/src/index.ts", type: "blob" },
+            { path: "apps/web/src/index.ts", type: "blob" },
+            { path: "packages/shared/src/utils.ts", type: "blob" },
+          ],
+          truncated: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const adapter = createArtifactsReaderAdapter(binding, {
+      githubToken: secretToken,
+      fetchImpl: fetchMock,
+    });
+    const repoRef = { owner: "acme", repo: "monorepo", ref: "pr-commit-sha" };
+
+    // Single unique match
+    expect(await adapter.resolvePath?.(repoRef, "src/utils.ts")).toBe(
+      "packages/shared/src/utils.ts",
+    );
+
+    // Multi-match disambiguated by Scope failed .../server (hits in-memory cache!)
+    expect(
+      await adapter.resolvePath?.(repoRef, "src/index.ts", {
+        errorText: 'Scope failed .../server\nsrc/index.ts:61:20: ERROR: Expected ")"',
+      }),
+    ).toBe("apps/server/src/index.ts");
+
+    // Ambiguous multi-match without scope hints -> fail closed (null)
+    expect(
+      await adapter.resolvePath?.(repoRef, "src/index.ts", {
+        errorText: "Unexpected token in src/index.ts",
+      }),
+    ).toBeNull();
+
+    // Only 1 GitHub Git Trees API call was made for all 3 resolutions on the same repoRef
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe(
+      "https://api.github.com/repos/acme/monorepo/git/trees/pr-commit-sha?recursive=1",
+    );
+    expect(fetchCalls[0]?.init?.headers).toEqual({
+      Authorization: `Bearer ${secretToken}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Juryrigg",
+    });
+
+    const allLogs = JSON.stringify(infoSpy.mock.calls);
+    expect(allLogs).not.toContain(secretToken);
+  });
+
+  it("queries GitHub Git Trees API without Authorization when githubToken is absent and fails soft on errors", async () => {
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    const binding: ArtifactsReadOnlyBinding = {
+      async get() {
+        return {
+          async readFile() {
+            return null;
+          },
+        };
+      },
+    };
+
+    const publicAdapter = createArtifactsReaderAdapter(binding, {
+      fetchImpl: async (input, init) => {
+        fetchCalls.push({ url: String(input), init });
+        return new Response(
+          JSON.stringify({
+            tree: [{ path: "apps/server/src/index.ts", type: "blob" }],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    expect(
+      await publicAdapter.resolvePath?.(
+        { owner: "acme", repo: "public-repo", ref: "main" },
+        "src/index.ts",
+      ),
+    ).toBe("apps/server/src/index.ts");
+    expect(fetchCalls).toHaveLength(1);
+    expect(new Headers(fetchCalls[0]?.init?.headers).get("authorization")).toBeNull();
+
+    const failingAdapter = createArtifactsReaderAdapter(binding, {
+      githubToken: "ghp_fail_soft_tree_token",
+      fetchImpl: async () => new Response("Not Found", { status: 404 }),
+    });
+    expect(
+      await failingAdapter.resolvePath?.(
+        { owner: "acme", repo: "missing", ref: "main" },
+        "src/index.ts",
+      ),
+    ).toBeNull();
+  });
 });

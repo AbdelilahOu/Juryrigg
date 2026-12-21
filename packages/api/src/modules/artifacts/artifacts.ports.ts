@@ -1,4 +1,5 @@
 import type { ArtifactRepoRef } from "./artifacts.schemas";
+import { resolveMonorepoPath, type ResolvePathHints } from "./path-resolution";
 
 /**
  * Read-only port for inspecting repository files via Cloudflare Artifacts (`repo.readFile()`).
@@ -9,6 +10,11 @@ import type { ArtifactRepoRef } from "./artifacts.schemas";
  */
 export interface ArtifactsReaderPort {
   readFile(repoRef: ArtifactRepoRef, filePath: string): Promise<string | null>;
+  resolvePath?(
+    repoRef: ArtifactRepoRef,
+    relativePath: string,
+    hints?: ResolvePathHints,
+  ): Promise<string | null>;
 }
 
 export type InMemoryRepoFiles = Readonly<Record<string, string>>;
@@ -55,15 +61,18 @@ export function createInMemoryArtifactsReader(
   const calls: InMemoryArtifactsReadCall[] = [];
   const flat = isFlatFileMap(files);
 
+  const getRepoFiles = (repoRef: ArtifactRepoRef): InMemoryRepoFiles | undefined =>
+    flat
+      ? files
+      : (files[formatArtifactRepoKey(repoRef)] ?? files[`${repoRef.owner}/${repoRef.repo}`]);
+
   return {
     calls,
     async readFile(repoRef: ArtifactRepoRef, filePath: string): Promise<string | null> {
       calls.push({ repoRef: { ...repoRef }, filePath });
 
       const normalizedPath = normalizeLookupPath(filePath);
-      const repoFiles: InMemoryRepoFiles | undefined = flat
-        ? files
-        : (files[formatArtifactRepoKey(repoRef)] ?? files[`${repoRef.owner}/${repoRef.repo}`]);
+      const repoFiles = getRepoFiles(repoRef);
 
       if (!repoFiles) {
         return null;
@@ -78,6 +87,18 @@ export function createInMemoryArtifactsReader(
       }
 
       return null;
+    },
+    async resolvePath(
+      repoRef: ArtifactRepoRef,
+      relativePath: string,
+      hints?: ResolvePathHints,
+    ): Promise<string | null> {
+      const repoFiles = getRepoFiles(repoRef);
+      if (!repoFiles) {
+        return null;
+      }
+
+      return resolveMonorepoPath(Object.keys(repoFiles), relativePath, hints);
     },
   };
 }
