@@ -19,7 +19,7 @@ const LEADING_ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d
 const ERROR_MARKER_REGEX =
   /##\[error\]|SyntaxError|TypeError|ReferenceError|Error:|error TS|Process completed with exit code/;
 const POST_CLEANUP_MARKER_REGEX =
-  /^(?:##\[group\])?(?:Post job cleanup\.|Post (?:Run |Checkout\b|Set up |Setup )|Cleaning up orphan processes|Complete job name:)/i;
+  /^(?:##\[group\])?(?:Post job cleanup\.|Post (?:Run |Checkout\b|Set up |Setup )|Cleaning up orphan processes)/i;
 
 export type GitHubAdapterErrorCode =
   | "GITHUB_TOKEN_MISSING"
