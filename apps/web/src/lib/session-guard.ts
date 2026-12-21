@@ -1,3 +1,5 @@
+import { resolveServerTarget, type ServerTarget } from "./api-binding";
+
 export const PROTECTED_ROUTE_PREFIXES = ["/dashboard"] as const;
 
 export type SsrSessionCheckResult =
@@ -13,7 +15,7 @@ export function isProtectedRoute(pathname: string): boolean {
 
 export async function checkSsrSession(
   request: Request,
-  serverUrl: string,
+  target: string | ServerTarget | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SsrSessionCheckResult> {
   const cookie = request.headers.get("cookie");
@@ -21,17 +23,29 @@ export async function checkSsrSession(
     return { status: "unauthenticated" };
   }
 
-  const sessionUrl = `${serverUrl.replace(/\/$/, "")}/api/auth/get-session`;
+  const { apiBinding, serverUrl } = resolveServerTarget(target);
+  if (!apiBinding && !serverUrl) {
+    return { status: "upstream_error" };
+  }
+
+  const init: RequestInit = {
+    method: "GET",
+    headers: {
+      cookie,
+      accept: "application/json",
+    },
+    redirect: "manual",
+  };
 
   try {
-    const response = await fetchImpl(sessionUrl, {
-      method: "GET",
-      headers: {
-        cookie,
-        accept: "application/json",
-      },
-      redirect: "manual",
-    });
+    let response: Response;
+    if (apiBinding) {
+      const sessionUrl = new URL("/api/auth/get-session", request.url).toString();
+      response = await apiBinding.fetch(new Request(sessionUrl, init));
+    } else {
+      const sessionUrl = `${serverUrl!.replace(/\/$/, "")}/api/auth/get-session`;
+      response = await fetchImpl(sessionUrl, init);
+    }
 
     if (!response.ok) {
       return response.status >= 500 ? { status: "upstream_error" } : { status: "unauthenticated" };
@@ -50,7 +64,7 @@ export async function checkSsrSession(
 
 export async function enforceSsrSessionGuard(
   request: Request,
-  serverUrl: string,
+  target: string | ServerTarget | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
@@ -58,7 +72,7 @@ export async function enforceSsrSessionGuard(
     return null;
   }
 
-  const result = await checkSsrSession(request, serverUrl, fetchImpl);
+  const result = await checkSsrSession(request, target, fetchImpl);
   if (result.status === "authenticated") {
     return null;
   }
