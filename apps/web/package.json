@@ -22,6 +22,8 @@
     "@solidjs/web": "^2.0.5",
     "@tanstack/query-core": "5.107.1",
     "@tanstack/solid-query": "6.0.0-rc.6",
+    "@ui-sdk/core": "0.1.0-beta.26",
+    "@ui-sdk/solid": "0.1.0-beta.26",
     "solid-js": "^2.0.5",
     "varlock": "catalog:",
     "zod": "catalog:"

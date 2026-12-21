@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServiceMappingsPanel, type ServiceMappingItem } from "./service-mappings-panel";
@@ -137,7 +137,7 @@ describe("ServiceMappingsPanel", () => {
     });
   });
 
-  it("deletes a mapping when the delete button is clicked", async () => {
+  it("confirms deletion in an alert dialog before deleting a mapping", async () => {
     const onDelete = vi.fn(async () => {});
     const { getByRole } = render(() => (
       <ServiceMappingsPanel
@@ -150,6 +150,17 @@ describe("ServiceMappingsPanel", () => {
 
     const deleteButton = getByRole("button", { name: "Delete api-worker" });
     await fireEvent.click(deleteButton);
+
+    // Canceling leaves the mapping intact
+    await fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(onDelete).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Confirm Delete" })).toBeNull();
+    });
+
+    // Confirming invokes onDelete
+    await fireEvent.click(deleteButton);
+    await fireEvent.click(await screen.findByRole("button", { name: "Confirm Delete" }));
 
     await waitFor(() => {
       expect(onDelete).toHaveBeenCalledWith("test-mapping-1");

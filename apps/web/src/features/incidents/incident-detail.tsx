@@ -1,7 +1,16 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
-import { Card, StatusBadge, type IncidentStatus } from "~/components/ui";
+import {
+  Button,
+  Card,
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+  ConfirmDialog,
+  StatusBadge,
+  type IncidentStatus,
+} from "~/components/ui";
 
 import { DiffViewer } from "./diff-viewer";
 import type { IncidentSource } from "./incident-feed";
@@ -152,25 +161,29 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
         <div class="flex shrink-0 items-center gap-2">
           <Show when={safePatchPrUrl()}>
             {(prUrl) => (
-              <a
+              <Button
                 href={prUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-medium text-violet-200 transition-colors hover:bg-violet-500/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
+                variant="violet"
+                size="sm"
+                class="px-3.5 py-2"
               >
                 Open Patch PR
-              </a>
+              </Button>
             )}
           </Show>
           <Show when={props.onDismiss}>
-            <button
-              type="button"
-              disabled={!canDismiss() || isBusyDismissing()}
-              onClick={handleDismiss}
-              class="rounded-lg border border-neutral-700 bg-neutral-900 px-3.5 py-2 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isBusyDismissing() ? "Dismissing..." : "Dismiss Incident"}
-            </button>
+            <ConfirmDialog
+              title="Dismiss this incident?"
+              description="Dismissing marks the incident as closed without opening or merging a patch PR."
+              triggerLabel={isBusyDismissing() ? "Dismissing..." : "Dismiss Incident"}
+              triggerVariant="secondary"
+              triggerDisabled={!canDismiss() || isBusyDismissing()}
+              confirmLabel="Confirm Dismiss"
+              pendingAnnouncement="Dismissing incident"
+              onConfirm={handleDismiss}
+            />
           </Show>
         </div>
       </div>
@@ -207,14 +220,16 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
             title="Patch Pull Request"
             description="Human-approved patch pushed to a feature branch (never merged automatically)."
             actions={
-              <a
+              <Button
                 href={prUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-violet-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
+                variant="violet"
+                size="sm"
+                class="bg-violet-600 text-white hover:bg-violet-500"
               >
                 View on GitHub
-              </a>
+              </Button>
             }
           >
             <div class="flex flex-wrap items-center gap-4 text-xs text-neutral-300">
@@ -265,9 +280,16 @@ export function IncidentDetail(props: IncidentDetailProps): JSX.Element {
             }
           >
             {(stack) => (
-              <pre class="overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-5 text-neutral-300">
-                {stack()}
-              </pre>
+              <Collapsible defaultOpen class="space-y-2">
+                <CollapsibleTrigger>
+                  <span>Stack Trace</span>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <pre class="overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-5 text-neutral-300">
+                    {stack()}
+                  </pre>
+                </CollapsiblePanel>
+              </Collapsible>
             )}
           </Show>
         </div>
