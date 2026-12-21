@@ -1,3 +1,13 @@
+import {
+  ArtifactsAdapterError,
+  ensureArtifactsRepoHandle,
+  getArtifactsErrorCode,
+  parseArtifactsRepoName,
+  type ArtifactsImportOptions,
+  type ArtifactsImportParams,
+  type ArtifactsImportResult,
+} from "./artifacts";
+
 const DEFAULT_WRITE_TOKEN_TTL_SECONDS = 300;
 const MIN_TOKEN_TTL_SECONDS = 60;
 const MAX_TOKEN_TTL_SECONDS = 31_536_000;
@@ -63,11 +73,19 @@ export interface ArtifactsWorkspaceRepoHandle {
 
 export interface ArtifactsWorkspaceBinding {
   get(name: string): Promise<ArtifactsWorkspaceRepoHandle>;
+  import?(params: ArtifactsImportParams): Promise<ArtifactsImportResult>;
   delete(name: string): Promise<boolean>;
 }
 
+export interface ArtifactsWorkspaceAdapterOptions extends ArtifactsImportOptions {}
+
 export interface CreateShallowForkInput {
   sourceRepoName: string;
+  sourceRepo?: {
+    owner: string;
+    repo: string;
+    branch?: string;
+  };
   targetRepoName: string;
   description?: string;
   defaultBranchOnly?: boolean;
@@ -88,17 +106,22 @@ export interface ArtifactsWorkspacePort {
   deleteEphemeralRepo(input: DeleteEphemeralRepoInput): Promise<boolean>;
 }
 
-function getArtifactsErrorCode(error: unknown): string | null {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    return typeof code === "string" ? code : null;
-  }
-  return null;
-}
-
 function mapArtifactsError(operation: string, error: unknown): ArtifactsWorkspaceError {
   if (error instanceof ArtifactsWorkspaceError) {
     return error;
+  }
+
+  if (error instanceof ArtifactsAdapterError) {
+    if (error.code === "IMPORT_IN_PROGRESS") {
+      return new ArtifactsWorkspaceError("OPERATION_IN_PROGRESS", error.message, {
+        artifactsCode: error.artifactsCode ?? "IMPORT_IN_PROGRESS",
+      });
+    }
+    if (error.code === "IMPORT_FAILED") {
+      return new ArtifactsWorkspaceError("ARTIFACTS_OPERATION_FAILED", error.message, {
+        artifactsCode: error.artifactsCode,
+      });
+    }
   }
 
   const artifactsCode = getArtifactsErrorCode(error);
@@ -166,6 +189,7 @@ function assertNonEmptyRepoName(name: string, label: string): string {
  */
 export function createArtifactsWorkspaceAdapter(
   binding: Artifacts | ArtifactsWorkspaceBinding | null | undefined,
+  options: ArtifactsWorkspaceAdapterOptions = {},
 ): ArtifactsWorkspacePort {
   if (!binding) {
     const throwUnconfigured = async (): Promise<never> => {
@@ -188,10 +212,22 @@ export function createArtifactsWorkspaceAdapter(
     async createShallowFork(input: CreateShallowForkInput): Promise<ArtifactsWorkspaceForkResult> {
       const sourceRepoName = assertNonEmptyRepoName(input.sourceRepoName, "sourceRepoName");
       const targetRepoName = assertNonEmptyRepoName(input.targetRepoName, "targetRepoName");
+      const resolvedSource = input.sourceRepo ?? parseArtifactsRepoName(sourceRepoName);
 
       let sourceRepo: ArtifactsWorkspaceRepoHandle;
       try {
-        sourceRepo = await workspaceBinding.get(sourceRepoName);
+        sourceRepo = resolvedSource
+          ? await ensureArtifactsRepoHandle(
+              workspaceBinding,
+              {
+                repoName: sourceRepoName,
+                owner: resolvedSource.owner,
+                repo: resolvedSource.repo,
+                branch: input.sourceRepo?.branch,
+              },
+              options,
+            )
+          : await workspaceBinding.get(sourceRepoName);
       } catch (error) {
         throw mapArtifactsError("get", error);
       }

@@ -1,11 +1,17 @@
-import { describe, expect, it } from "vite-plus/test";
+import { log } from "evlog";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { ArtifactsImportParams } from "./artifacts";
 import {
   ArtifactsWorkspaceError,
   createArtifactsWorkspaceAdapter,
   type ArtifactsWorkspaceBinding,
   type ArtifactsWorkspaceRepoHandle,
 } from "./artifacts-workspace";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function createArtifactsError(code: string, message: string): Error & { code: string } {
   const err = new Error(message) as Error & { code: string };
@@ -217,5 +223,215 @@ describe("Cloudflare Artifacts workspace adapter", () => {
       code: "OPERATION_IN_PROGRESS",
       artifactsCode: "FORK_IN_PROGRESS",
     });
+  });
+
+  it("auto-imports missing baseline repo on NOT_FOUND before creating a shallow fork", async () => {
+    let imported = false;
+    let disposed = false;
+    const importCalls: ArtifactsImportParams[] = [];
+
+    const binding: ArtifactsWorkspaceBinding = {
+      async get(name) {
+        expect(name).toBe("acme--demo");
+        if (!imported) {
+          throw createArtifactsError("NOT_FOUND", "Baseline repo not found");
+        }
+        return {
+          async fork(targetName) {
+            return {
+              id: "repo-fork-auto-001",
+              name: targetName,
+              description: null,
+              defaultBranch: "main",
+              remote: `https://artifacts.example.test/ns/${targetName}.git`,
+              token: "initial_unused_token?expires=1893456000",
+            };
+          },
+          async createToken() {
+            throw new Error("should not call createToken");
+          },
+          [Symbol.dispose]() {
+            disposed = true;
+          },
+        };
+      },
+      async import(params) {
+        importCalls.push(params);
+        imported = true;
+        return {
+          id: "repo-baseline-001",
+          name: params.target.name,
+          description: null,
+          defaultBranch: "main",
+          remote: `https://artifacts.example.test/ns/${params.target.name}.git`,
+          token: "initial_import_token?expires=1893456000",
+        };
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const adapter = createArtifactsWorkspaceAdapter(binding, {
+      githubToken: "ghp_workspaceSecretToken123",
+    });
+
+    const fork = await adapter.createShallowFork({
+      sourceRepoName: "acme--demo",
+      sourceRepo: {
+        owner: "acme",
+        repo: "demo",
+        branch: "main",
+      },
+      targetRepoName: "acme--demo--inc-74",
+    });
+
+    expect(fork).toEqual({
+      id: "repo-fork-auto-001",
+      name: "acme--demo--inc-74",
+      defaultBranch: "main",
+      remote: "https://artifacts.example.test/ns/acme--demo--inc-74.git",
+    });
+    expect(disposed).toBe(true);
+    expect(importCalls).toEqual([
+      {
+        source: {
+          url: "https://x-access-token:ghp_workspaceSecretToken123@github.com/acme/demo.git",
+          branch: "main",
+        },
+        target: {
+          name: "acme--demo",
+        },
+      },
+    ]);
+  });
+
+  it("handles ALREADY_EXISTS race and IMPORT_IN_PROGRESS retries before forking", async () => {
+    let getCalls = 0;
+    const sleptMs: number[] = [];
+
+    const binding: ArtifactsWorkspaceBinding = {
+      async get() {
+        getCalls += 1;
+        if (getCalls === 1) {
+          throw createArtifactsError("NOT_FOUND", "Not found");
+        }
+        if (getCalls === 2) {
+          throw createArtifactsError("IMPORT_IN_PROGRESS", "Still importing");
+        }
+        return {
+          async fork(targetName) {
+            return {
+              id: "repo-fork-race-001",
+              name: targetName,
+              description: null,
+              defaultBranch: "main",
+              remote: `https://artifacts.example.test/ns/${targetName}.git`,
+              token: "initial_unused_token?expires=1893456000",
+            };
+          },
+          async createToken() {
+            throw new Error("should not call createToken");
+          },
+        };
+      },
+      async import() {
+        throw createArtifactsError("ALREADY_EXISTS", "Already exists");
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const adapter = createArtifactsWorkspaceAdapter(binding, {
+      maxImportPollAttempts: 3,
+      importPollDelayMs: 25,
+      sleep: async (ms) => {
+        sleptMs.push(ms);
+      },
+    });
+
+    const fork = await adapter.createShallowFork({
+      sourceRepoName: "acme--demo",
+      targetRepoName: "acme--demo--inc-race",
+    });
+
+    expect(fork.name).toBe("acme--demo--inc-race");
+    expect(getCalls).toBe(3);
+    expect(sleptMs).toEqual([25]);
+  });
+
+  it("maps exhausted IMPORT_IN_PROGRESS to OPERATION_IN_PROGRESS and never leaks GITHUB_TOKEN on import failure", async () => {
+    const secretToken = "github_pat_WORKSPACE_SECRET_TOKEN_123456789";
+    const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(log, "error").mockImplementation(() => {});
+
+    const stillImportingBinding: ArtifactsWorkspaceBinding = {
+      async get() {
+        throw createArtifactsError("IMPORT_IN_PROGRESS", "Still importing");
+      },
+      async import() {
+        throw new Error("should not call import");
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const stillImportingAdapter = createArtifactsWorkspaceAdapter(stillImportingBinding, {
+      maxImportPollAttempts: 2,
+      importPollDelayMs: 10,
+      sleep: async () => {},
+    });
+
+    await expect(
+      stillImportingAdapter.createShallowFork({
+        sourceRepoName: "acme--demo",
+        targetRepoName: "acme--demo--inc-slow",
+      }),
+    ).rejects.toMatchObject({
+      name: "ArtifactsWorkspaceError",
+      code: "OPERATION_IN_PROGRESS",
+      artifactsCode: "IMPORT_IN_PROGRESS",
+    });
+
+    const failingImportBinding: ArtifactsWorkspaceBinding = {
+      async get() {
+        throw createArtifactsError("NOT_FOUND", "Not found");
+      },
+      async import(params) {
+        throw createArtifactsError(
+          "REMOTE_AUTH_REQUIRED",
+          `Auth failed for ${params.source.url} (${secretToken})`,
+        );
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const failingAdapter = createArtifactsWorkspaceAdapter(failingImportBinding, {
+      githubToken: secretToken,
+    });
+
+    let caught: unknown;
+    try {
+      await failingAdapter.createShallowFork({
+        sourceRepoName: "acme--private-repo",
+        targetRepoName: "acme--private-repo--inc-1",
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ArtifactsWorkspaceError);
+    expect(caught).toMatchObject({
+      code: "ARTIFACTS_OPERATION_FAILED",
+      artifactsCode: "REMOTE_AUTH_REQUIRED",
+    });
+    expect((caught as Error).message).not.toContain(secretToken);
+
+    const allLogs = JSON.stringify([...infoSpy.mock.calls, ...errorSpy.mock.calls]);
+    expect(allLogs).not.toContain(secretToken);
   });
 });
