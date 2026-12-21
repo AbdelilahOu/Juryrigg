@@ -27,7 +27,7 @@ export const diagnosisConfidenceSchema = z.enum(["low", "medium", "high"]);
 
 export type DiagnosisConfidence = z.infer<typeof diagnosisConfidenceSchema>;
 
-export const pass1VerificationResultSchema = z.strictObject({
+export const pass1VerificationResultSchema = z.object({
   isCodeBug: z.boolean(),
   confidence: diagnosisConfidenceSchema,
   reasoning: z.string().trim().min(1),
@@ -36,7 +36,7 @@ export const pass1VerificationResultSchema = z.strictObject({
 
 export type Pass1VerificationResult = z.infer<typeof pass1VerificationResultSchema>;
 
-export const pass2PatchResultSchema = z.strictObject({
+export const pass2PatchResultSchema = z.object({
   summary: z.string().trim().min(1),
   unifiedDiff: z.string().trim().min(1),
   affectedFiles: z.array(z.string().trim().min(1)).min(1),

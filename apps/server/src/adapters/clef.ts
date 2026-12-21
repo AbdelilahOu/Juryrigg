@@ -60,34 +60,34 @@ export interface ClefTriagePort {
 
 const probabilitySchema = z.number().min(0).max(1);
 
-const clefCategoryProbabilitiesSchema = z.strictObject({
+const clefCategoryProbabilitiesSchema = z.object({
   code_bug: probabilitySchema,
   setup_or_config: probabilitySchema,
   transient_external: probabilitySchema,
   not_actionable: probabilitySchema,
 });
 
-const clefSeverityProbabilitiesSchema = z.strictObject({
+const clefSeverityProbabilitiesSchema = z.object({
   "0": probabilitySchema,
   "1": probabilitySchema,
   "2": probabilitySchema,
   "3": probabilitySchema,
 });
 
-export const clefTriageResponseSchema = z.strictObject({
+export const clefTriageResponseSchema = z.object({
   model: z.string().min(1).optional(),
-  answers: z.strictObject({
-    error_category: z.strictObject({
+  answers: z.object({
+    error_category: z.object({
       type: z.literal("choice"),
       choice: z.enum(clefErrorCategories),
       probabilities: clefCategoryProbabilitiesSchema,
       confidence: probabilitySchema,
     }),
-    is_patchable_in_code: z.strictObject({
+    is_patchable_in_code: z.object({
       type: z.literal("noul"),
       noul: probabilitySchema,
     }),
-    severity: z.strictObject({
+    severity: z.object({
       type: z.literal("score"),
       score: z.number().min(0).max(3),
       probabilities: clefSeverityProbabilitiesSchema,
@@ -95,7 +95,7 @@ export const clefTriageResponseSchema = z.strictObject({
     }),
   }),
   usage: z
-    .strictObject({
+    .object({
       input_tokens: z.number().int().nonnegative(),
       output_tokens: z.number().int().nonnegative(),
     })

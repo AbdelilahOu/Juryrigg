@@ -155,6 +155,41 @@ describe("extractAndValidateJson", () => {
     expect(parsed.confidence).toBe("high");
   });
 
+  it("accepts and strips extra JSON keys on Pass 1 and Pass 2 Workers AI responses", () => {
+    const pass1 = extractAndValidateJson(
+      JSON.stringify({
+        isCodeBug: true,
+        confidence: "high",
+        reasoning: "item can be undefined in calculateInvoiceTotal.",
+        suspectedFiles: ["src/billing/invoice.ts"],
+        extraHallucinatedField: true,
+        notes: "Additional LLM commentary",
+      }),
+      pass1VerificationResultSchema,
+    );
+    expect(pass1).toEqual({
+      isCodeBug: true,
+      confidence: "high",
+      reasoning: "item can be undefined in calculateInvoiceTotal.",
+      suspectedFiles: ["src/billing/invoice.ts"],
+    });
+
+    const pass2 = extractAndValidateJson(
+      JSON.stringify({
+        summary: "Guard undefined item with optional chaining.",
+        unifiedDiff: VALID_UNIFIED_DIFF,
+        affectedFiles: ["src/billing/invoice.ts"],
+        explanation: "Extra field emitted by Workers AI",
+      }),
+      pass2PatchResultSchema,
+    );
+    expect(pass2).toEqual({
+      summary: "Guard undefined item with optional chaining.",
+      unifiedDiff: VALID_UNIFIED_DIFF,
+      affectedFiles: ["src/billing/invoice.ts"],
+    });
+  });
+
   it("rejects empty, malformed, and schema-invalid responses with DiagnosisAiResponseError", () => {
     expect(() => extractAndValidateJson("   ", pass1VerificationResultSchema)).toThrow(
       DiagnosisAiResponseError,
@@ -172,10 +207,9 @@ describe("extractAndValidateJson", () => {
       extractAndValidateJson(
         JSON.stringify({
           isCodeBug: true,
-          confidence: "high",
-          reasoning: "Valid fields plus extra key",
+          confidence: "certain",
+          reasoning: "Invalid confidence enum value",
           suspectedFiles: ["src/billing/invoice.ts"],
-          extraHallucinatedField: true,
         }),
         pass1VerificationResultSchema,
       );
