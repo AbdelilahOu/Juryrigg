@@ -40,8 +40,15 @@ explicit human approval (Discord/Slack/Telegram) before pushing any patch. See
   workspace), Workers AI (two-pass verify + patch), `isomorphic-git` or Sandbox SDK (apply +
   push).
 - **Frontend:** Solid 2 (`solid-js` / `@solidjs/web` 2.x), `@solidjs/router`,
-  filesystem routes in `apps/web/src/routes`, `@tanstack/solid-query`, Tailwind 4.
+  filesystem routes in `apps/web/src/routes`, `@tanstack/solid-query`, Tailwind 4, and
+  **`@ui-sdk/solid` + `@ui-sdk/core`** (pinned exact versions, never the React adapter;
+  exclude `@ui-sdk/core` from Vite `optimizeDeps.exclude`; read
+  `node_modules/@ui-sdk/solid/docs/llms.txt` before building interactive UI primitives).
   Solid 2 APIs only; do not copy Solid 1.x or React patterns.
+- **Private API Worker:** Never expose a public subdomain or `*.workers.dev` URL for
+  `apps/server`. Bind `server` to `apps/web` via a Cloudflare **Service Binding** (`API`) in
+  `packages/infra/alchemy.run.ts` and proxy `/api/auth/*`, `/rpc/*`, `/webhooks/*`, and
+  `/approvals/*` through `apps/web`.
 - **API:** oRPC. Add procedures to routers in `packages/api`; use `publicProcedure` or
   `protectedProcedure`. Validate input with Zod. No business logic in Hono route handlers or UI.
 - **Auth:** Better Auth (`packages/auth`), mounted at `/api/auth/*` on the server Worker.

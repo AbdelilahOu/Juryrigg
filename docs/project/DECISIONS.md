@@ -169,3 +169,28 @@ Short records. Newest last. Format: context → decision → consequence.
 - **Consequence:** Zero third-party webhook secrets or chat-bot hosting required to ship MVP
   approvals, native Cloudflare binding with local emulation, and strong protection against
   accidental link-prefetch approvals.
+
+## ADR-011 — Private API Worker via Cloudflare Service Binding (Post-Phase 7)
+
+- **Context:** Exposing `apps/server` on its own public subdomain (`juryrigg-api.ar7al.dev`)
+  or `*.workers.dev` increases public attack surface and requires managing separate origins
+  and TLS for the API.
+- **Decision:** Keep `apps/server` completely private (no custom domain, `workers.dev`
+  disabled) and bind it to `apps/web` via a Cloudflare **Service Binding** (`API`) in
+  `packages/infra/alchemy.run.ts`. Proxy `/api/auth/*`, `/rpc/*`, `/webhooks/*`, and
+  `/approvals/*` through `apps/web` using `env.API.fetch(...)` (with `VITE_SERVER_URL`
+  fallback only for local bare dev). Set `BETTER_AUTH_URL` and public approval/webhook URLs
+  to `https://juryrigg.ar7al.dev`.
+- **Consequence:** Zero direct public exposure of `apps/server`, single first-party origin
+  (`https://juryrigg.ar7al.dev`), zero extra DNS/TLS surface, and sub-millisecond Worker-to-
+  Worker RPC over Cloudflare's internal network.
+
+## ADR-012 — Vercel UI SDK (`@ui-sdk/solid` + `@ui-sdk/core`) for web UI primitives (Post-Phase 7)
+
+- **Context:** Custom interactive primitives (dialogs, tabs, menus, overlays, focus/keyboard
+  management) are error-prone to maintain by hand.
+- **Decision:** Standardize on `@ui-sdk/solid` + `@ui-sdk/core` (pinned exact versions, never
+  the React adapter) for interactive UI primitives in `apps/web/src/components/ui/` and
+  feature screens, excluding `@ui-sdk/core` from Vite `optimizeDeps.exclude`.
+- **Consequence:** Accessible, keyboard-safe Solid 2 UI interactions with minimal boilerplate
+  and consistent styling via Tailwind 4 wrappers.

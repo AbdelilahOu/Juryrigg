@@ -2,5 +2,7 @@
 
 Update when an issue starts, is blocked, opens a PR or is merged. Keep only open items.
 
-| Issue | Title | Status | Branch / session | Notes |
-| ----- | ----- | ------ | ---------------- | ----- |
+| Issue                                                    | Title                                                                          | Status      | Branch / session                                                   | Notes                                                                                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [#62](https://github.com/AbdelilahOu/Juryrigg/issues/62) | Make server Worker private behind Cloudflare Service Binding (ADR-011)         | In progress | `refactor/62-private-api-service-binding` / `juryrigg-62-priv-api` | Remove `server` public domain + `workers.dev`; bind `API` Service Binding on `web` and proxy `/api/auth/*`, `/rpc/*`, `/webhooks/*`, `/approvals/*` |
+| [#63](https://github.com/AbdelilahOu/Juryrigg/issues/63) | Install and adopt `@ui-sdk/solid` + `@ui-sdk/core` for UI primitives (ADR-012) | In progress | `feat/63-vercel-ui-sdk` / `juryrigg-63-ui-sdk`                     | Pinned exact versions, `optimizeDeps.exclude`, `ui-sdk` skill, Solid 2 wrappers                                                                     |
