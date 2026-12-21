@@ -19,6 +19,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     optimizeDeps: {
       entries: ["src/**/*.tsx"],
+      exclude: ["@ui-sdk/core"],
     },
     plugins: isTest
       ? [
@@ -45,7 +46,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     ssr: {
-      noExternal: ["solid-js", /^@solidjs\//, "@tanstack/solid-query"],
+      noExternal: ["solid-js", /^@solidjs\//, "@tanstack/solid-query", /^@ui-sdk\//],
     },
     resolve: {
       tsconfigPaths: true,

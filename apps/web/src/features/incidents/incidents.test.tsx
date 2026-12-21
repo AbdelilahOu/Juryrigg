@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { DiffViewer } from "./diff-viewer";
@@ -295,8 +295,41 @@ describe("IncidentDetail", () => {
     const dismissButton = getByRole("button", { name: "Dismiss Incident" });
     await fireEvent.click(dismissButton);
 
+    const confirmButton = await screen.findByRole("button", { name: "Confirm Dismiss" });
+    await fireEvent.click(confirmButton);
+
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("cancels dismissing an incident when the confirmation dialog is canceled", async () => {
+    const onDismiss = vi.fn(async () => {});
+    const { getByRole } = render(() => (
+      <IncidentDetail incident={sampleDetail} diagnoses={[sampleDiagnosis]} onDismiss={onDismiss} />
+    ));
+
+    await fireEvent.click(getByRole("button", { name: "Dismiss Incident" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    expect(onDismiss).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Confirm Dismiss" })).toBeNull();
+    });
+  });
+
+  it("toggles the collapsible stack trace section", async () => {
+    const { getByRole, queryByText } = render(() => (
+      <IncidentDetail incident={sampleDetail} diagnoses={[sampleDiagnosis]} />
+    ));
+
+    const trigger = getByRole("button", { name: "Stack Trace" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(queryByText(/at handleCheckout \(src\/checkout\.ts:42:18\)/)).toBeTruthy();
+
+    await fireEvent.click(trigger);
+    await waitFor(() => {
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
     });
   });
 

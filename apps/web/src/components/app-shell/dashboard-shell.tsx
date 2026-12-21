@@ -1,6 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 
+import { Button } from "~/components/ui";
+
 export interface DashboardNavItem {
   label: string;
   href: string;
@@ -59,17 +61,19 @@ export function DashboardShell(props: DashboardShellProps): JSX.Element {
               {(item) => {
                 const active = () => isNavItemActive(item, activePath());
                 return (
-                  <a
+                  <Button
                     href={item.href}
+                    variant="ghost"
+                    size="sm"
                     aria-current={active() ? "page" : undefined}
-                    class={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
+                    class={`whitespace-nowrap text-sm ${
                       active()
-                        ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/35"
-                        : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-100"
+                        ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/35 hover:bg-indigo-500/20 hover:text-indigo-100"
+                        : ""
                     }`}
                   >
                     {item.label}
-                  </a>
+                  </Button>
                 );
               }}
             </For>

@@ -2,7 +2,16 @@ import type { JSX } from "@solidjs/web";
 import { createSignal, For, Show } from "solid-js";
 import { z } from "zod";
 
-import { Card, EmptyState } from "~/components/ui";
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  FieldLabel,
+  Input,
+  Switch,
+} from "~/components/ui";
 
 export interface ServiceMappingItem {
   id: string;
@@ -78,11 +87,11 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
     }
   };
 
-  const handleToggle = async (mapping: ServiceMappingItem) => {
+  const handleToggle = async (mapping: ServiceMappingItem, nextEnabled: boolean) => {
     setActionError(null);
     setPendingToggleId(mapping.id);
     try {
-      await props.onToggleEnabled(mapping.id, !mapping.enabled);
+      await props.onToggleEnabled(mapping.id, nextEnabled);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Failed to update service mapping.");
     } finally {
@@ -110,65 +119,49 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
       >
         <form onSubmit={handleSubmit} novalidate class="space-y-4">
           <div class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-1.5">
-              <label for="service-name" class="block text-sm font-medium text-neutral-200">
-                Service Name
-              </label>
-              <input
+            <Field name="serviceName">
+              <FieldLabel>Service Name</FieldLabel>
+              <Input
                 id="service-name"
-                name="serviceName"
                 type="text"
                 placeholder="api-worker"
                 value={serviceName()}
-                onInput={(event) => setServiceName(event.currentTarget.value)}
-                class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                onValueChange={setServiceName}
               />
-            </div>
+            </Field>
 
-            <div class="space-y-1.5">
-              <label for="github-owner" class="block text-sm font-medium text-neutral-200">
-                GitHub Owner
-              </label>
-              <input
+            <Field name="githubOwner">
+              <FieldLabel>GitHub Owner</FieldLabel>
+              <Input
                 id="github-owner"
-                name="githubOwner"
                 type="text"
                 placeholder="acme-org"
                 value={githubOwner()}
-                onInput={(event) => setGithubOwner(event.currentTarget.value)}
-                class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                onValueChange={setGithubOwner}
               />
-            </div>
+            </Field>
 
-            <div class="space-y-1.5">
-              <label for="github-repo" class="block text-sm font-medium text-neutral-200">
-                GitHub Repo
-              </label>
-              <input
+            <Field name="githubRepo">
+              <FieldLabel>GitHub Repo</FieldLabel>
+              <Input
                 id="github-repo"
-                name="githubRepo"
                 type="text"
                 placeholder="api-service"
                 value={githubRepo()}
-                onInput={(event) => setGithubRepo(event.currentTarget.value)}
-                class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                onValueChange={setGithubRepo}
               />
-            </div>
+            </Field>
 
-            <div class="space-y-1.5">
-              <label for="default-branch" class="block text-sm font-medium text-neutral-200">
-                Default Branch
-              </label>
-              <input
+            <Field name="defaultBranch">
+              <FieldLabel>Default Branch</FieldLabel>
+              <Input
                 id="default-branch"
-                name="defaultBranch"
                 type="text"
                 placeholder="main"
                 value={defaultBranch()}
-                onInput={(event) => setDefaultBranch(event.currentTarget.value)}
-                class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                onValueChange={setDefaultBranch}
               />
-            </div>
+            </Field>
           </div>
 
           <Show when={formError()}>
@@ -183,13 +176,9 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
           </Show>
 
           <div class="flex justify-end">
-            <button
-              type="submit"
-              disabled={isCreating()}
-              class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
+            <Button type="submit" variant="primary" disabled={isCreating()}>
               {isCreating() ? "Adding..." : "Add Mapping"}
-            </button>
+            </Button>
           </div>
         </form>
       </Card>
@@ -259,31 +248,25 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
                         </div>
                       </div>
 
-                      <div class="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={mapping.enabled ? "true" : "false"}
+                      <div class="flex shrink-0 items-center gap-3">
+                        <Switch
+                          checked={mapping.enabled}
+                          disabled={isBusy()}
                           aria-label={`Toggle ${mapping.serviceName}`}
-                          disabled={isBusy()}
-                          onClick={() => handleToggle(mapping)}
-                          class={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 ${
-                            mapping.enabled
-                              ? "border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800"
-                              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                          }`}
-                        >
-                          {mapping.enabled ? "Disable" : "Enable"}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${mapping.serviceName}`}
-                          disabled={isBusy()}
-                          onClick={() => handleDelete(mapping.id)}
-                          class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {isDeleting() ? "Deleting..." : "Delete"}
-                        </button>
+                          aria-busy={isToggling() ? "true" : undefined}
+                          onCheckedChange={(next) => handleToggle(mapping, next)}
+                        />
+                        <ConfirmDialog
+                          title={`Delete ${mapping.serviceName}?`}
+                          description={`Stop routing telemetry from ${mapping.serviceName} to ${mapping.githubOwner}/${mapping.githubRepo}.`}
+                          triggerLabel={isDeleting() ? "Deleting..." : "Delete"}
+                          triggerAriaLabel={`Delete ${mapping.serviceName}`}
+                          triggerVariant="danger"
+                          triggerDisabled={isBusy()}
+                          confirmLabel="Confirm Delete"
+                          pendingAnnouncement={`Deleting ${mapping.serviceName}`}
+                          onConfirm={() => handleDelete(mapping.id)}
+                        />
                       </div>
                     </li>
                   );

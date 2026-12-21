@@ -1,7 +1,16 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
-import { Card, EmptyState, StatusBadge, type IncidentStatus } from "~/components/ui";
+import {
+  Button,
+  Card,
+  EmptyState,
+  StatusBadge,
+  Tabs,
+  TabsList,
+  TabsTab,
+  type IncidentStatus,
+} from "~/components/ui";
 
 export type IncidentSource = "cloudflare_logpush" | "github_webhook";
 
@@ -114,42 +123,37 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
 
   return (
     <div class="space-y-4">
-      <div
-        role="tablist"
-        aria-label="Filter incidents by status"
-        class="flex items-center gap-1.5 overflow-x-auto pb-1"
+      <Tabs
+        value={activeFilter()}
+        onValueChange={(next) => {
+          if (next) {
+            setActiveFilter(next as IncidentStatusFilter);
+          }
+        }}
       >
-        <For each={INCIDENT_FILTER_TABS}>
-          {(tab) => {
-            const isSelected = () => activeFilter() === tab.value;
-            const count = () => statusCounts()[tab.value];
-            return (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isSelected() ? "true" : "false"}
-                onClick={() => setActiveFilter(tab.value)}
-                class={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
-                  isSelected()
-                    ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                    : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  class={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                    isSelected()
-                      ? "bg-indigo-500/25 text-indigo-200"
-                      : "bg-neutral-800 text-neutral-400"
-                  }`}
-                >
-                  {count()}
-                </span>
-              </button>
-            );
-          }}
-        </For>
-      </div>
+        <TabsList aria-label="Filter incidents by status">
+          <For each={INCIDENT_FILTER_TABS}>
+            {(tab) => {
+              const isSelected = () => activeFilter() === tab.value;
+              const count = () => statusCounts()[tab.value];
+              return (
+                <TabsTab value={tab.value}>
+                  <span>{tab.label}</span>
+                  <span
+                    class={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                      isSelected()
+                        ? "bg-indigo-500/25 text-indigo-200"
+                        : "bg-neutral-800 text-neutral-400"
+                    }`}
+                  >
+                    {count()}
+                  </span>
+                </TabsTab>
+              );
+            }}
+          </For>
+        </TabsList>
+      </Tabs>
 
       <Card>
         <Show when={props.error}>
@@ -249,22 +253,24 @@ export function IncidentFeed(props: IncidentFeedProps): JSX.Element {
                       <div class="flex shrink-0 items-center gap-2">
                         <Show when={safePrUrl()}>
                           {(prUrl) => (
-                            <a
+                            <Button
                               href={prUrl()}
                               target="_blank"
                               rel="noopener noreferrer"
-                              class="rounded-lg border border-violet-500/35 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-300 transition-colors hover:bg-violet-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
+                              variant="violet"
+                              size="sm"
                             >
                               View PR
-                            </a>
+                            </Button>
                           )}
                         </Show>
-                        <a
+                        <Button
                           href={`/dashboard/incidents/${encodeURIComponent(incident.id)}`}
-                          class="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                          variant="secondary"
+                          size="sm"
                         >
                           Inspect
-                        </a>
+                        </Button>
                       </div>
                     </li>
                   );

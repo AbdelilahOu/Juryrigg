@@ -2,7 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, Show } from "solid-js";
 import { z } from "zod";
 
-import { Card } from "~/components/ui";
+import { Button, Card, Field, FieldDescription, FieldLabel, Input } from "~/components/ui";
 
 export interface PoliciesFormValues {
   approvalEmail: string;
@@ -164,26 +164,22 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
             />
           </div>
 
-          <div class="space-y-1.5">
-            <label for="approval-email" class="block text-sm font-medium text-neutral-200">
-              Approval Email
-            </label>
-            <input
+          <Field name="approvalEmail">
+            <FieldLabel>Approval Email</FieldLabel>
+            <Input
               id="approval-email"
-              name="approvalEmail"
               type="email"
               placeholder="oncall@example.test"
               value={approvalEmail()}
-              onInput={(event) => {
+              onValueChange={(next) => {
                 clearFeedback();
-                setApprovalEmail(event.currentTarget.value);
+                setApprovalEmail(next);
               }}
-              class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
-            <p class="text-xs text-neutral-400">
+            <FieldDescription>
               Every repository mutation still requires explicit human approval.
-            </p>
-          </div>
+            </FieldDescription>
+          </Field>
         </div>
       </Card>
 
@@ -192,11 +188,9 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
         description="Tune Clef 2 triage confidence and cap how many repository files Juryrigg reads per incident."
       >
         <div class="space-y-5">
-          <div class="space-y-2">
+          <Field name="patchableThreshold" class="space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <label for="patchable-threshold" class="text-sm font-medium text-neutral-200">
-                Clef 2 Patchable Threshold
-              </label>
+              <FieldLabel>Clef 2 Patchable Threshold</FieldLabel>
               <span class="rounded border border-neutral-800 bg-neutral-950 px-2 py-0.5 font-mono text-xs text-indigo-300">
                 {numericThreshold().toFixed(2)}
               </span>
@@ -215,48 +209,44 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
                 }}
                 class="w-full accent-indigo-500"
               />
-              <input
+              <Input
                 id="patchable-threshold"
-                name="patchableThreshold"
                 type="number"
                 min="0.1"
                 max="0.95"
                 step="0.05"
                 value={patchableThreshold()}
-                onInput={(event) => {
+                onValueChange={(next) => {
                   clearFeedback();
-                  setPatchableThreshold(event.currentTarget.value);
+                  setPatchableThreshold(next);
                 }}
-                class="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-1.5 font-mono text-sm text-neutral-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                class="py-1.5 font-mono"
               />
             </div>
-            <p class="text-xs text-neutral-400">
+            <FieldDescription>
               Minimum Clef 2 confidence (0.10–0.95) required before proceeding to patch generation.
-            </p>
-          </div>
+            </FieldDescription>
+          </Field>
 
-          <div class="space-y-1.5">
-            <label for="max-files-per-incident" class="block text-sm font-medium text-neutral-200">
-              Max Files Per Incident
-            </label>
-            <input
+          <Field name="maxFilesPerIncident">
+            <FieldLabel>Max Files Per Incident</FieldLabel>
+            <Input
               id="max-files-per-incident"
-              name="maxFilesPerIncident"
               type="number"
               min="1"
               max="20"
               step="1"
               value={maxFilesPerIncident()}
-              onInput={(event) => {
+              onValueChange={(next) => {
                 clearFeedback();
-                setMaxFilesPerIncident(event.currentTarget.value);
+                setMaxFilesPerIncident(next);
               }}
-              class="w-full max-w-36 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-sm text-neutral-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              class="max-w-36 font-mono"
             />
-            <p class="text-xs text-neutral-400">
+            <FieldDescription>
               Upper limit (1–20) on Cloudflare Artifacts file reads during diagnosis.
-            </p>
-          </div>
+            </FieldDescription>
+          </Field>
         </div>
       </Card>
 
@@ -283,13 +273,9 @@ export function PoliciesForm(props: PoliciesFormProps): JSX.Element {
       </Show>
 
       <div class="flex justify-end">
-        <button
-          type="submit"
-          disabled={isBusy()}
-          class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <Button type="submit" variant="primary" disabled={isBusy()}>
           {isBusy() ? "Saving..." : "Save Policies"}
-        </button>
+        </Button>
       </div>
     </form>
   );
