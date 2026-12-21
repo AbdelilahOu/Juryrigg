@@ -269,6 +269,376 @@ describe("applyUnifiedDiffToFiles", () => {
       expect((error as PatchApplyError).code).toBe("TREE_SIZE_EXCEEDED");
     }
   });
+
+  it("applies the #76 apps/server/src/index.ts scenario when LLM hunk header is shifted earlier (@@ -39,7 vs actual line 44)", () => {
+    const serverIndexLines = [
+      'import { Hono } from "hono";', // 1
+      'import { cors } from "hono/cors";', // 2
+      "", // 3
+      "interface Bindings {", // 4
+      "  ENVIRONMENT: string;", // 5
+      "  API_SECRET: string;", // 6
+      "}", // 7
+      "", // 8
+      "const app = new Hono<{ Bindings: Bindings }>();", // 9
+      "", // 10
+      'app.use("*", cors());', // 11
+      "", // 12
+      'app.get("/health", (c) => {', // 13
+      '  return c.json({ ok: true, env: c.env.ENVIRONMENT ?? "dev" });', // 14
+      "});", // 15
+      "", // 16
+      'app.get("/api/version", (c) => {', // 17
+      '  return c.json({ version: "1.0.0" });', // 18
+      "});", // 19
+      "", // 20
+      'app.get("/api/posts", (c) => {', // 21
+      '  return c.json({ posts: ["intro", "architecture"] });', // 22
+      "});", // 23
+      "", // 24
+      'app.get("/api/projects", (c) => {', // 25
+      '  return c.json({ projects: ["juryrigg"] });', // 26
+      "});", // 27
+      "", // 28
+      'app.get("/api/contact", (c) => {', // 29
+      '  return c.json({ email: "contact@example.test" });', // 30
+      "});", // 31
+      "", // 32
+      'app.get("/api/status", (c) => {', // 33
+      '  return c.json({ status: "operational" });', // 34
+      "});", // 35
+      "", // 36
+      'app.get("/api/meta", (c) => {', // 37
+      '  return c.json({ site: "example.test" });', // 38
+      "});", // 39
+      "", // 40
+      'app.get("/api/metrics", (c) => {', // 41
+      "  return c.json({ requests: 0 });", // 42
+      "});", // 43
+      'app.get("/api/crash", (c) => {', // 44 (actual start of hunk context)
+      '  const raw = c.req.query("payload");', // 45
+      "  const parsed = JSON.parse(raw!);", // 46
+      "  return c.json({ parsed });", // 47
+      "});", // 48
+      "", // 49
+      "export default app;", // 50
+      "",
+    ];
+
+    const originalContent = serverIndexLines.join("\n");
+
+    // LLM emitted @@ -39,7 +39,10 @@ (5 lines too early + slightly inaccurate line count).
+    const shiftedLlmDiff = [
+      "diff --git a/apps/server/src/index.ts b/apps/server/src/index.ts",
+      "--- a/apps/server/src/index.ts",
+      "+++ b/apps/server/src/index.ts",
+      "@@ -39,7 +39,10 @@",
+      ' app.get("/api/crash", (c) => {',
+      '   const raw = c.req.query("payload");',
+      "-  const parsed = JSON.parse(raw!);",
+      "+  if (!raw) {",
+      '+    return c.json({ error: "Missing payload query parameter" }, 400);',
+      "+  }",
+      "+  const parsed = JSON.parse(raw);",
+      "   return c.json({ parsed });",
+      " });",
+      "",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles(
+      { "apps/server/src/index.ts": originalContent },
+      shiftedLlmDiff,
+    );
+
+    expect(result.filesModified).toEqual(["apps/server/src/index.ts"]);
+    expect(result.files["apps/server/src/index.ts"]).toContain(
+      '  if (!raw) {\n    return c.json({ error: "Missing payload query parameter" }, 400);\n  }\n  const parsed = JSON.parse(raw);',
+    );
+    // Surrounding lines remain untouched.
+    expect(result.files["apps/server/src/index.ts"]).toContain('app.get("/api/metrics", (c) => {');
+    expect(result.files["apps/server/src/index.ts"]).toContain("export default app;\n");
+  });
+
+  it("finds unique context when hunk header line number is shifted later (including past EOF)", () => {
+    const original = [
+      "const a = 1;",
+      "const b = 2;",
+      "const c = 3;",
+      "const target = 4;",
+      "const d = 5;",
+      "const e = 6;",
+      "",
+    ].join("\n");
+
+    // Header says line 25 (past EOF of a 6-line file), actual match is at line 3.
+    const diff = [
+      "--- a/src/math.ts",
+      "+++ b/src/math.ts",
+      "@@ -25,3 +25,3 @@",
+      " const c = 3;",
+      "-const target = 4;",
+      "+const target = 40;",
+      " const d = 5;",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles({ "src/math.ts": original }, diff);
+    expect(result.files["src/math.ts"]).toBe(
+      [
+        "const a = 1;",
+        "const b = 2;",
+        "const c = 3;",
+        "const target = 40;",
+        "const d = 5;",
+        "const e = 6;",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("tolerates understated and overstated oldCount/newCount in LLM hunk headers", () => {
+    const original = [
+      "export function alpha(): number {",
+      "  const x = 1;",
+      "  return x;",
+      "}",
+      "",
+      "export function beta(): number {",
+      "  const y = 2;",
+      "  return y;",
+      "}",
+      "",
+    ].join("\n");
+
+    // Hunk 1 understates counts (-1,2 +1,2 vs actual -4/+5);
+    // Hunk 2 overstates counts (-6,12 +7,15 vs actual -4/+4).
+    const diff = [
+      "--- a/src/funcs.ts",
+      "+++ b/src/funcs.ts",
+      "@@ -1,2 +1,2 @@",
+      " export function alpha(): number {",
+      "-  const x = 1;",
+      "+  const x = 10;",
+      "+  const bonus = 5;",
+      "   return x;",
+      " }",
+      "@@ -6,12 +7,15 @@",
+      " export function beta(): number {",
+      "-  const y = 2;",
+      "+  const y = 20;",
+      "   return y;",
+      " }",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles({ "src/funcs.ts": original }, diff);
+    expect(result.files["src/funcs.ts"]).toBe(
+      [
+        "export function alpha(): number {",
+        "  const x = 10;",
+        "  const bonus = 5;",
+        "  return x;",
+        "}",
+        "",
+        "export function beta(): number {",
+        "  const y = 20;",
+        "  return y;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("fails closed with PatchApplyError when multiple equally close context matches exist", () => {
+    const original = [
+      "// header 1", // 1
+      "// header 2", // 2
+      "function dup() {", // 3 (match #1 at line 3, distance 4 from line 7)
+      "  return 1;", // 4
+      "}", // 5
+      "// spacer 1", // 6
+      "// spacer 2", // 7 (expected oldStart)
+      "// spacer 3", // 8
+      "// spacer 4", // 9
+      "// spacer 5", // 10
+      "function dup() {", // 11 (match #2 at line 11, distance 4 from line 7)
+      "  return 1;", // 12
+      "}", // 13
+      "",
+    ].join("\n");
+
+    const ambiguousDiff = [
+      "--- a/src/dup.ts",
+      "+++ b/src/dup.ts",
+      "@@ -7,3 +7,3 @@",
+      " function dup() {",
+      "-  return 1;",
+      "+  return 2;",
+      " }",
+    ].join("\n");
+
+    try {
+      applyUnifiedDiffToFiles({ "src/dup.ts": original }, ambiguousDiff);
+      expect.unreachable("Expected PatchApplyError on ambiguous equidistant matches");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PatchApplyError);
+      const patchError = error as PatchApplyError;
+      expect(patchError.code).toBe("CONTEXT_MISMATCH");
+      expect(patchError.filePath).toBe("src/dup.ts");
+      expect(patchError.hunkIndex).toBe(0);
+      expect(patchError.message).toContain("Ambiguous");
+      expect(patchError.details?.candidateLines).toEqual([3, 11]);
+    }
+  });
+
+  it("picks the uniquely closest match when duplicate blocks are at different distances", () => {
+    const original = [
+      "// top", // 1
+      "function dup() {", // 2 (distance 2 from line 4)
+      "  return 1;", // 3
+      "}", // 4
+      "// mid 1", // 5
+      "// mid 2", // 6
+      "// mid 3", // 7
+      "// mid 4", // 8
+      "function dup() {", // 9 (distance 5 from line 4)
+      "  return 1;", // 10
+      "}", // 11
+      "",
+    ].join("\n");
+
+    const diff = [
+      "--- a/src/dup.ts",
+      "+++ b/src/dup.ts",
+      "@@ -4,3 +4,3 @@",
+      " function dup() {",
+      "-  return 1;",
+      "+  return 99;",
+      " }",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles({ "src/dup.ts": original }, diff);
+    expect(result.files["src/dup.ts"]).toBe(
+      [
+        "// top",
+        "function dup() {",
+        "  return 99;",
+        "}",
+        "// mid 1",
+        "// mid 2",
+        "// mid 3",
+        "// mid 4",
+        "function dup() {",
+        "  return 1;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("trims optional trailing empty context lines emitted by an LLM and handles blank separators between hunks", () => {
+    const original = [
+      "export const first = 1;",
+      "export const second = 2;",
+      "export const third = 3;",
+      "export const fourth = 4;",
+      "",
+    ].join("\n");
+
+    // Hunk 1 has an extra trailing " " (empty context line) even though line 3 is not blank,
+    // followed by a blank separator line "" before Hunk 2, which also has a trailing " " at EOF.
+    const diff = [
+      "--- a/src/values.ts",
+      "+++ b/src/values.ts",
+      "@@ -1,3 +1,3 @@",
+      " export const first = 1;",
+      "-export const second = 2;",
+      "+export const second = 20;",
+      " ",
+      "",
+      "@@ -3,3 +3,3 @@",
+      " export const third = 3;",
+      "-export const fourth = 4;",
+      "+export const fourth = 40;",
+      " ",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles({ "src/values.ts": original }, diff);
+    expect(result.files["src/values.ts"]).toBe(
+      [
+        "export const first = 1;",
+        "export const second = 20;",
+        "export const third = 3;",
+        "export const fourth = 40;",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("applies multi-hunk LLM diffs with systematic line shifts and rejects out-of-order overlapping hunks", () => {
+    const original = [
+      "// banner 1", // 1
+      "// banner 2", // 2
+      "// banner 3", // 3
+      "// banner 4", // 4
+      "export function stepOne() {", // 5
+      "  return 'one';", // 6
+      "}", // 7
+      "", // 8
+      "export function middle() {", // 9
+      "  return 'mid';", // 10
+      "}", // 11
+      "", // 12
+      "export function stepTwo() {", // 13
+      "  return 'two';", // 14
+      "}", // 15
+      "",
+    ].join("\n");
+
+    // Both hunks shifted 4 lines earlier than actual file positions (lines 5 and 13).
+    const shiftedMultiHunk = [
+      "--- a/src/steps.ts",
+      "+++ b/src/steps.ts",
+      "@@ -1,3 +1,3 @@",
+      " export function stepOne() {",
+      "-  return 'one';",
+      "+  return 'ONE';",
+      " }",
+      "@@ -9,3 +9,3 @@",
+      " export function stepTwo() {",
+      "-  return 'two';",
+      "+  return 'TWO';",
+      " }",
+    ].join("\n");
+
+    const result = applyUnifiedDiffToFiles({ "src/steps.ts": original }, shiftedMultiHunk);
+    expect(result.files["src/steps.ts"]).toContain("return 'ONE';");
+    expect(result.files["src/steps.ts"]).toContain("return 'mid';");
+    expect(result.files["src/steps.ts"]).toContain("return 'TWO';");
+
+    // Reversed hunks (stepTwo before stepOne) must fail closed because stepOne is before cursor.
+    const reversedMultiHunk = [
+      "--- a/src/steps.ts",
+      "+++ b/src/steps.ts",
+      "@@ -13,3 +13,3 @@",
+      " export function stepTwo() {",
+      "-  return 'two';",
+      "+  return 'TWO';",
+      " }",
+      "@@ -5,3 +5,3 @@",
+      " export function stepOne() {",
+      "-  return 'one';",
+      "+  return 'ONE';",
+      " }",
+    ].join("\n");
+
+    try {
+      applyUnifiedDiffToFiles({ "src/steps.ts": original }, reversedMultiHunk);
+      expect.unreachable("Expected PatchApplyError for out-of-order hunks");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PatchApplyError);
+      expect((error as PatchApplyError).code).toBe("CONTEXT_MISMATCH");
+      expect((error as PatchApplyError).hunkIndex).toBe(1);
+    }
+  });
 });
 
 describe("normalizeArtifactsGitToken", () => {
