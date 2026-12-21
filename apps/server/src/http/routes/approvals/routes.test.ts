@@ -104,6 +104,11 @@ describe("approval callback routes", () => {
       expect(html).toContain(payload.diagnosisId);
       expect(html).toContain(`action="/approvals/${encodeURIComponent(token)}"`);
       expect(html).toContain('method="POST"');
+      expect(html).toContain("background:#09090b");
+      expect(html).toContain("background:#111113");
+      expect(html).toContain("border:1px solid #27272a");
+      expect(html).toContain("color:#fafafa");
+      expect(html).toContain("background:#fafafa;color:#09090b");
 
       // Simulated email scanner / prefetcher hitting GET a second time still succeeds
       const secondRes = await app.request(`/approvals/${encodeURIComponent(token)}`, {

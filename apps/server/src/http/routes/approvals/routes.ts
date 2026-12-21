@@ -80,10 +80,10 @@ function renderPage(options: {
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     `<title>${escapeHtml(options.title)}</title>`,
     "</head>",
-    '<body style="margin:0;padding:32px 16px;background:#fafafa;color:#18181b;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,Courier New,monospace;line-height:1.55;">',
-    '<main style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;padding:28px;">',
+    '<body style="margin:0;padding:32px 16px;background:#09090b;color:#f4f4f5;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,Courier New,monospace;line-height:1.55;">',
+    '<main style="max-width:600px;margin:0 auto;background:#111113;border:1px solid #27272a;border-radius:0;padding:28px;">',
     `<div style="font-size:11px;letter-spacing:0.08em;color:#71717a;text-transform:uppercase;margin-bottom:8px;">${escapeHtml(options.badge)}</div>`,
-    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.35;color:#09090b;font-weight:700;">${escapeHtml(options.heading)}</h1>`,
+    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.35;color:#fafafa;font-weight:700;">${escapeHtml(options.heading)}</h1>`,
     options.bodyHtml,
     "</main>",
     "</body>",
@@ -98,22 +98,22 @@ function renderConfirmationHtml(payload: ApprovalTokenPayload, rawToken: string)
     ? "Confirming will notify the paused Juryrigg workflow to apply and push the proposed fix."
     : "Confirming will reject the proposed fix and close the approval request without pushing any code.";
   const buttonStyle = isApprove
-    ? "background:#09090b;color:#ffffff;border:1px solid #09090b;"
-    : "background:#ffffff;color:#18181b;border:1px solid #a1a1aa;";
+    ? "background:#fafafa;color:#09090b;border:1px solid #fafafa;border-radius:0;"
+    : "background:#18181b;color:#fafafa;border:1px solid #3f3f46;border-radius:0;";
   const expiresAtIso = new Date(payload.exp * 1000).toISOString();
   const formAction = `/approvals/${encodeURIComponent(rawToken)}`;
 
   const bodyHtml = [
-    `<p style="margin:0 0 18px;font-size:13px;color:#27272a;">${escapeHtml(actionSummary)}</p>`,
-    '<table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #e4e4e7;border-bottom:1px solid #e4e4e7;margin-bottom:20px;">',
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">ACTION</td><td style="padding:6px 0;color:#18181b;font-size:12px;font-weight:700;">${escapeHtml(actionLabel)}</td></tr>`,
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">INCIDENT</td><td style="padding:6px 0;color:#18181b;font-size:12px;">${escapeHtml(payload.incidentId)}</td></tr>`,
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DIAGNOSIS</td><td style="padding:6px 0;color:#18181b;font-size:12px;">${escapeHtml(payload.diagnosisId)}</td></tr>`,
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">EXPIRES</td><td style="padding:6px 0;color:#18181b;font-size:12px;">${escapeHtml(expiresAtIso)}</td></tr>`,
+    `<p style="margin:0 0 18px;font-size:13px;color:#a1a1aa;">${escapeHtml(actionSummary)}</p>`,
+    '<table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #27272a;border-bottom:1px solid #27272a;margin-bottom:20px;">',
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">ACTION</td><td style="padding:6px 0;color:#fafafa;font-size:12px;font-weight:700;">${escapeHtml(actionLabel)}</td></tr>`,
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">INCIDENT</td><td style="padding:6px 0;color:#fafafa;font-size:12px;">${escapeHtml(payload.incidentId)}</td></tr>`,
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DIAGNOSIS</td><td style="padding:6px 0;color:#fafafa;font-size:12px;">${escapeHtml(payload.diagnosisId)}</td></tr>`,
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">EXPIRES</td><td style="padding:6px 0;color:#fafafa;font-size:12px;">${escapeHtml(expiresAtIso)}</td></tr>`,
     "</table>",
     `<form method="POST" action="${escapeHtml(formAction)}">`,
-    '<label for="reason" style="display:block;font-size:11px;letter-spacing:0.06em;color:#71717a;text-transform:uppercase;margin-bottom:6px;">Optional Note</label>',
-    '<input id="reason" name="reason" type="text" maxlength="500" placeholder="Optional context for the audit log" style="width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:16px;border:1px solid #d4d4d8;font-family:inherit;font-size:13px;color:#18181b;">',
+    '<label for="reason" style="display:block;font-size:11px;letter-spacing:0.08em;color:#71717a;text-transform:uppercase;margin-bottom:6px;">Optional Note</label>',
+    '<input id="reason" name="reason" type="text" maxlength="500" placeholder="Optional context for the audit log" style="width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:16px;background:#09090b;border:1px solid #27272a;border-radius:0;font-family:inherit;font-size:13px;color:#fafafa;">',
     `<button type="submit" style="display:inline-block;padding:10px 18px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;${buttonStyle}">Confirm ${escapeHtml(actionLabel)}</button>`,
     "</form>",
     '<p style="margin:18px 0 0;font-size:11px;color:#71717a;">Opening this page does not modify any incident or repository. Nothing happens until you click the button above.</p>',
@@ -138,11 +138,11 @@ function renderDecisionRecordedHtml(
       : "The rejection event has been delivered to the paused Juryrigg workflow. No code changes will be pushed.";
 
   const bodyHtml = [
-    `<p style="margin:0 0 18px;font-size:13px;color:#27272a;">${escapeHtml(detail)}</p>`,
-    '<table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #e4e4e7;border-bottom:1px solid #e4e4e7;">',
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DECISION</td><td style="padding:6px 0;color:#18181b;font-size:12px;font-weight:700;">${escapeHtml(decisionLabel)}</td></tr>`,
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">INCIDENT</td><td style="padding:6px 0;color:#18181b;font-size:12px;">${escapeHtml(payload.incidentId)}</td></tr>`,
-    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DIAGNOSIS</td><td style="padding:6px 0;color:#18181b;font-size:12px;">${escapeHtml(payload.diagnosisId)}</td></tr>`,
+    `<p style="margin:0 0 18px;font-size:13px;color:#a1a1aa;">${escapeHtml(detail)}</p>`,
+    '<table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #27272a;border-bottom:1px solid #27272a;">',
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DECISION</td><td style="padding:6px 0;color:#fafafa;font-size:12px;font-weight:700;">${escapeHtml(decisionLabel)}</td></tr>`,
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">INCIDENT</td><td style="padding:6px 0;color:#fafafa;font-size:12px;">${escapeHtml(payload.incidentId)}</td></tr>`,
+    `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">DIAGNOSIS</td><td style="padding:6px 0;color:#fafafa;font-size:12px;">${escapeHtml(payload.diagnosisId)}</td></tr>`,
     "</table>",
   ].join("\n");
 
@@ -159,7 +159,7 @@ function renderErrorHtml(heading: string, message: string): string {
     title: `Juryrigg — ${heading}`,
     badge: "Juryrigg // Approval Link",
     heading,
-    bodyHtml: `<p style="margin:0;font-size:13px;color:#27272a;">${escapeHtml(message)}</p>`,
+    bodyHtml: `<p style="margin:0;font-size:13px;color:#a1a1aa;">${escapeHtml(message)}</p>`,
   });
 }
 

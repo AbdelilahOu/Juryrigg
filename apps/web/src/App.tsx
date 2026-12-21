@@ -29,8 +29,8 @@ export default function App() {
               <div
                 class={
                   isDashboard()
-                    ? "min-h-svh bg-neutral-950 text-neutral-100"
-                    : "grid min-h-svh grid-rows-[auto_1fr] bg-neutral-950 text-neutral-100"
+                    ? "min-h-svh bg-[#09090b] text-[#f4f4f5]"
+                    : "grid min-h-svh grid-rows-[auto_1fr] bg-[#09090b] text-[#f4f4f5]"
                 }
               >
                 <Show when={!isDashboard()}>

@@ -60,23 +60,29 @@ export default function SignInForm(props: SignInFormProps): JSX.Element {
     <div class="space-y-5">
       <form method="post" onSubmit={submit} class="space-y-4">
         <Field name="email">
-          <FieldLabel>Email</FieldLabel>
+          <FieldLabel class="text-[11px] uppercase tracking-[0.08em] text-[#71717a]">
+            Email
+          </FieldLabel>
           <Input
             id="sign-in-email"
             name="email"
             type="email"
             placeholder="operator@example.test"
+            class="rounded-none border-[#27272a] bg-[#09090b] text-[#fafafa] shadow-none placeholder:text-[#52525b] hover:border-[#3f3f46] focus:border-zinc-50 focus:ring-0"
             required
           />
         </Field>
 
         <Field name="password">
-          <FieldLabel>Password</FieldLabel>
+          <FieldLabel class="text-[11px] uppercase tracking-[0.08em] text-[#71717a]">
+            Password
+          </FieldLabel>
           <Input
             id="sign-in-password"
             name="password"
             type="password"
             placeholder="••••••••"
+            class="rounded-none border-[#27272a] bg-[#09090b] text-[#fafafa] shadow-none placeholder:text-[#52525b] hover:border-[#3f3f46] focus:border-zinc-50 focus:ring-0"
             required
           />
         </Field>
@@ -85,7 +91,7 @@ export default function SignInForm(props: SignInFormProps): JSX.Element {
           {(message) => (
             <p
               role="alert"
-              class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+              class="rounded-none border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-300"
             >
               {message()}
             </p>
@@ -96,20 +102,21 @@ export default function SignInForm(props: SignInFormProps): JSX.Element {
           type="submit"
           variant="primary"
           size="md"
-          class="w-full"
+          class="w-full rounded-none border-zinc-50 bg-zinc-50 font-bold text-zinc-950 shadow-none hover:bg-zinc-200 focus-visible:outline-zinc-100"
           disabled={!hydrated() || isSubmitting()}
         >
           {isSubmitting() ? "Signing in..." : "Sign In"}
         </Button>
       </form>
 
-      <div class="border-t border-neutral-800/80 pt-4 text-center">
+      <div class="border-t border-[#27272a] pt-4 text-center">
         <button
           type="button"
           onClick={() => props.onSwitchToSignUp()}
-          class="text-xs text-neutral-400 transition-colors hover:text-indigo-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+          class="cursor-pointer text-xs text-[#a1a1aa] transition-colors hover:text-[#fafafa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100"
         >
-          Need an account? <span class="font-medium text-indigo-300">Create Account</span>
+          Need an account?{" "}
+          <span class="font-bold text-[#fafafa] underline underline-offset-4">Create Account</span>
         </button>
       </div>
     </div>

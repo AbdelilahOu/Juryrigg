@@ -30,12 +30,17 @@ export default function UserMenu(): JSX.Element {
       <Show when={session().isPending}>
         <div
           aria-hidden="true"
-          class="h-8 w-28 animate-pulse rounded-lg border border-neutral-800 bg-neutral-900/80"
+          class="h-8 w-28 animate-pulse rounded-none border border-[#27272a] bg-[#111113]"
         />
       </Show>
 
       <Show when={!session().isPending && !session().data}>
-        <Button href="/login" variant="secondary" size="sm">
+        <Button
+          href="/login"
+          variant="secondary"
+          size="sm"
+          class="rounded-none border-[#27272a] bg-[#111113] text-[#fafafa] shadow-none hover:border-[#3f3f46] hover:bg-[#18181b] focus-visible:outline-zinc-100"
+        >
           Sign In
         </Button>
       </Show>
@@ -52,10 +57,10 @@ export default function UserMenu(): JSX.Element {
                 }
               }}
             >
-              <MenuTrigger class="inline-flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 data-open:border-indigo-500/40 data-open:bg-neutral-900">
+              <MenuTrigger class="inline-flex cursor-pointer items-center gap-2 rounded-none border border-[#27272a] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-[#f4f4f5] transition-colors hover:border-[#3f3f46] hover:bg-[#18181b] hover:text-[#fafafa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 data-open:border-zinc-50 data-open:bg-[#18181b]">
                 <span
                   aria-hidden="true"
-                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-indigo-500/20 font-mono text-[11px] font-semibold text-indigo-300 ring-1 ring-inset ring-indigo-500/35"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-none border border-[#3f3f46] bg-[#18181b] text-[11px] font-bold text-[#fafafa]"
                 >
                   {getUserInitial(user().name, user().email)}
                 </span>
@@ -64,14 +69,14 @@ export default function UserMenu(): JSX.Element {
                   aria-hidden="true"
                   viewBox="0 0 16 16"
                   fill="none"
-                  class="h-3.5 w-3.5 shrink-0 text-neutral-500"
+                  class="h-3.5 w-3.5 shrink-0 text-[#71717a]"
                 >
                   <path
                     d="m4.5 6.5 3.5 3.5 3.5-3.5"
                     stroke="currentColor"
                     stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    stroke-linecap="square"
+                    stroke-linejoin="miter"
                   />
                 </svg>
               </MenuTrigger>
@@ -80,22 +85,23 @@ export default function UserMenu(): JSX.Element {
                 side="bottom"
                 align="end"
                 sideOffset={8}
-                class="z-50 min-w-56 rounded-xl border border-neutral-800 bg-neutral-950/95 p-1.5 text-neutral-100 shadow-2xl shadow-black/70 backdrop-blur-md focus:outline-none"
+                class="z-50 min-w-56 rounded-none border border-[#27272a] bg-[#111113] p-1.5 text-[#f4f4f5] shadow-none focus:outline-none"
               >
                 <div class="px-2.5 py-2">
-                  <p class="truncate text-xs font-medium text-neutral-100">
+                  <p class="text-[11px] uppercase tracking-[0.08em] text-[#71717a]">
+                    JURYRIGG // OPERATOR
+                  </p>
+                  <p class="mt-1 truncate text-xs font-bold text-[#fafafa]">
                     {user().name || "Signed in"}
                   </p>
-                  <p class="mt-0.5 truncate font-mono text-[11px] text-neutral-400">
-                    {user().email}
-                  </p>
+                  <p class="mt-0.5 truncate text-[11px] text-[#a1a1aa]">{user().email}</p>
                 </div>
 
-                <MenuSeparator class="my-1 h-px bg-neutral-800" />
+                <MenuSeparator class="my-1 h-px bg-[#27272a]" />
 
                 <MenuItem
                   value="sign-out"
-                  class="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-rose-300 transition-colors focus:outline-none data-highlighted:bg-rose-500/15 data-highlighted:text-rose-200 data-pending:opacity-60"
+                  class="flex w-full cursor-pointer items-center justify-between rounded-none px-2.5 py-2 text-xs font-medium text-rose-400 transition-colors focus:outline-none data-highlighted:bg-[#18181b] data-highlighted:text-rose-300 data-pending:opacity-60"
                 >
                   <span>Sign Out</span>
                 </MenuItem>

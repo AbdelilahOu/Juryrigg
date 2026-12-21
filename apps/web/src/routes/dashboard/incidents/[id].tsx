@@ -45,8 +45,8 @@ export default function IncidentDetailRoute(): JSX.Element {
         <Show
           when={!detailQuery.isPending}
           fallback={
-            <Card>
-              <p role="status" class="py-10 text-center text-sm text-neutral-400">
+            <Card class="rounded-none border-[#27272a] bg-[#111113] shadow-none">
+              <p role="status" class="py-10 text-center text-xs text-[#a1a1aa]">
                 Loading incident details...
               </p>
             </Card>
@@ -55,10 +55,10 @@ export default function IncidentDetailRoute(): JSX.Element {
           <Show
             when={!detailQuery.isError}
             fallback={
-              <Card>
+              <Card class="rounded-none border-[#27272a] bg-[#111113] shadow-none">
                 <p
                   role="alert"
-                  class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+                  class="rounded-none border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-300"
                 >
                   {detailQuery.error?.message ?? "Failed to load incident."}
                 </p>

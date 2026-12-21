@@ -36,24 +36,24 @@ export function DashboardShell(props: DashboardShellProps): JSX.Element {
   const activePath = () => props.currentPath ?? "/dashboard";
 
   return (
-    <div class="min-h-svh bg-neutral-950 text-neutral-100">
-      <header class="sticky top-0 z-30 border-b border-neutral-800/80 bg-neutral-950/90 backdrop-blur-md">
+    <div class="min-h-svh bg-[#09090b] text-[#f4f4f5]">
+      <header class="sticky top-0 z-30 border-b border-[#27272a] bg-[#09090b]">
         <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div class="flex items-center gap-3">
             <a
               href="/dashboard"
-              class="inline-flex items-center gap-2.5 text-sm font-semibold tracking-tight text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+              class="inline-flex items-center gap-2.5 text-sm font-bold tracking-tight text-[#fafafa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100"
             >
               <span
                 aria-hidden="true"
-                class="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/20 font-mono text-xs font-bold text-indigo-300 ring-1 ring-inset ring-indigo-500/40"
+                class="flex h-7 w-7 items-center justify-center rounded-none bg-zinc-50 text-xs font-bold text-zinc-950"
               >
                 JR
               </span>
               <span>Juryrigg</span>
             </a>
-            <span class="hidden rounded-full border border-neutral-800 bg-neutral-900/90 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-neutral-400 md:inline-block">
-              Console
+            <span class="hidden rounded-none border border-[#27272a] bg-[#111113] px-2 py-0.5 text-[11px] uppercase tracking-[0.08em] text-[#71717a] md:inline-block">
+              JURYRIGG // CONSOLE
             </span>
           </div>
 
@@ -68,10 +68,10 @@ export function DashboardShell(props: DashboardShellProps): JSX.Element {
                       variant="ghost"
                       size="sm"
                       aria-current={active() ? "page" : undefined}
-                      class={`whitespace-nowrap text-xs sm:text-sm ${
+                      class={`whitespace-nowrap rounded-none text-xs focus-visible:outline-zinc-100 sm:text-sm ${
                         active()
-                          ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/35 hover:bg-indigo-500/20 hover:text-indigo-100"
-                          : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-100"
+                          ? "border-zinc-50 bg-zinc-50 font-bold text-zinc-950 hover:bg-zinc-200 hover:text-zinc-950"
+                          : "border-transparent text-[#a1a1aa] hover:border-[#27272a] hover:bg-[#111113] hover:text-[#fafafa]"
                       }`}
                     >
                       {item.label}
@@ -81,7 +81,7 @@ export function DashboardShell(props: DashboardShellProps): JSX.Element {
               </For>
             </nav>
 
-            <div aria-hidden="true" class="hidden h-4 w-px bg-neutral-800 sm:block" />
+            <div aria-hidden="true" class="hidden h-4 w-px bg-[#27272a] sm:block" />
 
             <UserMenu />
           </div>
@@ -90,15 +90,18 @@ export function DashboardShell(props: DashboardShellProps): JSX.Element {
 
       <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <Show when={props.title || props.subtitle || props.headerActions}>
-          <div class="mb-6 flex flex-col gap-3 border-b border-neutral-800/70 pb-5 sm:flex-row sm:items-end sm:justify-between">
-            <div class="space-y-1">
+          <div class="mb-6 flex flex-col gap-3 border-b border-[#27272a] pb-5 sm:flex-row sm:items-end sm:justify-between">
+            <div class="space-y-1.5">
+              <p class="text-[11px] uppercase tracking-[0.08em] text-[#71717a]">
+                JURYRIGG // CONSOLE
+              </p>
               <Show when={props.title}>
                 {(title) => (
-                  <h1 class="text-2xl font-semibold tracking-tight text-neutral-100">{title()}</h1>
+                  <h1 class="text-2xl font-bold tracking-tight text-[#fafafa]">{title()}</h1>
                 )}
               </Show>
               <Show when={props.subtitle}>
-                {(subtitle) => <p class="text-sm text-neutral-400">{subtitle()}</p>}
+                {(subtitle) => <p class="text-xs text-[#a1a1aa] sm:text-sm">{subtitle()}</p>}
               </Show>
             </div>
             <Show when={props.headerActions}>

@@ -14,28 +14,26 @@ export default function Login(): JSX.Element {
   return (
     <>
       <Title>{mode() === "sign-in" ? "Sign In · Juryrigg" : "Create Account · Juryrigg"}</Title>
-      <main class="relative isolate flex flex-1 items-center justify-center overflow-hidden bg-neutral-950 px-4 py-12 sm:px-6">
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-64 max-w-xl rounded-full bg-indigo-500/10 blur-3xl"
-        />
-
+      <main class="flex flex-1 items-center justify-center bg-[#09090b] px-4 py-12 sm:px-6">
         <div class="w-full max-w-md space-y-6">
           <div class="space-y-2 text-center">
-            <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500/20 font-mono text-sm font-bold text-indigo-300 ring-1 ring-inset ring-indigo-500/40">
+            <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-none bg-zinc-50 text-sm font-bold text-zinc-950">
               JR
             </div>
-            <h1 class="text-2xl font-semibold tracking-tight text-neutral-100">
+            <p class="text-[11px] uppercase tracking-[0.08em] text-[#71717a]">
+              JURYRIGG // OPERATOR ACCESS
+            </p>
+            <h1 class="text-2xl font-bold tracking-tight text-[#fafafa]">
               {mode() === "sign-in" ? "Sign in to Juryrigg" : "Create your console account"}
             </h1>
-            <p class="text-sm text-neutral-400">
+            <p class="text-xs text-[#a1a1aa]">
               {mode() === "sign-in"
                 ? "Access your incidents, connected projects, and approval policies."
                 : "Set up an operator account to monitor Workers and review AI-drafted fixes."}
             </p>
           </div>
 
-          <Card class="bg-neutral-900/60 backdrop-blur-sm">
+          <Card class="rounded-none border-[#27272a] bg-[#111113] shadow-none">
             <Tabs
               value={mode()}
               onValueChange={(next) => {
@@ -45,11 +43,20 @@ export default function Login(): JSX.Element {
               }}
               class="space-y-5"
             >
-              <TabsList aria-label="Authentication mode" class="grid w-full grid-cols-2 pb-0">
-                <TabsTab value="sign-in" class="justify-center py-2 text-xs font-medium">
+              <TabsList
+                aria-label="Authentication mode"
+                class="grid w-full grid-cols-2 rounded-none border-[#27272a] bg-[#09090b] p-1 shadow-none"
+              >
+                <TabsTab
+                  value="sign-in"
+                  class="justify-center rounded-none py-2 text-xs font-medium text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa] focus-visible:outline-zinc-100 data-selected:border-zinc-50 data-selected:bg-zinc-50 data-selected:font-bold data-selected:text-zinc-950 data-selected:shadow-none"
+                >
                   Sign In
                 </TabsTab>
-                <TabsTab value="sign-up" class="justify-center py-2 text-xs font-medium">
+                <TabsTab
+                  value="sign-up"
+                  class="justify-center rounded-none py-2 text-xs font-medium text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa] focus-visible:outline-zinc-100 data-selected:border-zinc-50 data-selected:bg-zinc-50 data-selected:font-bold data-selected:text-zinc-950 data-selected:shadow-none"
+                >
                   Create Account
                 </TabsTab>
               </TabsList>
@@ -64,7 +71,7 @@ export default function Login(): JSX.Element {
             </Tabs>
           </Card>
 
-          <p class="text-center font-mono text-[11px] text-neutral-500">
+          <p class="text-center text-[11px] uppercase tracking-[0.06em] text-[#71717a]">
             Zero autonomous merges · Explicit human approval required
           </p>
         </div>
