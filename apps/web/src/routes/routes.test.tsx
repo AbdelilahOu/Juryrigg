@@ -48,12 +48,14 @@ vi.mock("~/utils/orpc", () => ({
 }));
 
 import { isDashboardPathname } from "~/App";
+import Header from "~/components/header";
 import NotFound from "./[...404]";
 import DashboardLayout from "./dashboard";
+import DocsRoute from "./docs";
 import Home from "./index";
 import Login from "./login";
 
-describe("App routing, landing, login, and 404 pages", () => {
+describe("App routing, landing, docs, login, and 404 pages", () => {
   afterEach(() => {
     cleanup();
     navigateMock.mockReset();
@@ -70,6 +72,7 @@ describe("App routing, landing, login, and 404 pages", () => {
     expect(isDashboardPathname("/dashboard/incidents/inc-1")).toBe(true);
 
     expect(isDashboardPathname("/")).toBe(false);
+    expect(isDashboardPathname("/docs")).toBe(false);
     expect(isDashboardPathname("/login")).toBe(false);
     expect(isDashboardPathname("/dashboard-preview")).toBe(false);
   });
@@ -99,7 +102,7 @@ describe("App routing, landing, login, and 404 pages", () => {
       </QueryClientProvider>
     ));
 
-    expect(screen.queryByText(/BETTER/i)).toBeNull();
+    expect(screen.queryByText(/BETTER-T-STACK/i)).toBeNull();
     expect(screen.getByText("Monitor")).toBeTruthy();
     expect(screen.getByText("Clef 2 Triage")).toBeTruthy();
     expect(screen.getByText("Workers AI Diagnose")).toBeTruthy();
@@ -108,11 +111,48 @@ describe("App routing, landing, login, and 404 pages", () => {
     expect(screen.getByRole("link", { name: "Launch Console" }).getAttribute("href")).toBe(
       "/dashboard",
     );
+    expect(screen.getByRole("link", { name: "Read Docs & Self-Host" }).getAttribute("href")).toBe(
+      "/docs",
+    );
     expect(screen.getByRole("link", { name: "Sign In" }).getAttribute("href")).toBe("/login");
 
     await waitFor(() => {
       expect(screen.getByText("API · Operational")).toBeTruthy();
     });
+  });
+
+  it("renders the landing page gracefully with API · Disconnected when healthCheck fails", async () => {
+    healthCheckFn.mockRejectedValueOnce(new Error("Service Unavailable"));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(() => (
+      <QueryClientProvider client={queryClient}>
+        <Home />
+      </QueryClientProvider>
+    ));
+
+    expect(screen.getByText("Monitor")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText("API · Disconnected")).toBeTruthy();
+    });
+  });
+
+  it("renders the /docs route and exposes Docs in the global Header", () => {
+    render(() => (
+      <>
+        <Header />
+        <DocsRoute />
+      </>
+    ));
+
+    expect(screen.getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/docs");
+    expect(
+      screen.getByRole("heading", { name: /How Juryrigg works & how to self-host it/i }),
+    ).toBeTruthy();
+    expect(screen.getByText("1. Cloudflare Account")).toBeTruthy();
+    expect(screen.getByText("2. GitHub Token (GITHUB_TOKEN)")).toBeTruthy();
   });
 
   it("renders /login with Sign In default tab, switches to Create Account, and validates input", async () => {
