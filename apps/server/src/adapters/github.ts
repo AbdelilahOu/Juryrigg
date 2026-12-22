@@ -1,3 +1,9 @@
+import type {
+  GitHubRepositoriesPort,
+  GitHubRepositorySummary,
+  ListGitHubRepositoriesOptions,
+} from "@Juryrigg/api/modules/service-mappings/service-mappings.ports";
+
 const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const GITHUB_ACCEPT_HEADER = "application/vnd.github+json";
@@ -103,7 +109,8 @@ export interface GitHubPullRequestPort {
 
 export type GitHubAdapter = GitHubPullRequestPort &
   GitHubCheckLogsPort &
-  GitHubPullRequestMetadataPort;
+  GitHubPullRequestMetadataPort &
+  GitHubRepositoriesPort;
 
 export interface GitHubAdapterOptions {
   token: string | null | undefined;
@@ -508,6 +515,150 @@ export function createGitHubAdapter(options: GitHubAdapterOptions): GitHubAdapte
       } catch {
         return null;
       }
+    },
+
+    isConfigured(): boolean {
+      return token.length > 0;
+    },
+
+    async listAccessibleRepositories(
+      listOptions?: ListGitHubRepositoriesOptions,
+    ): Promise<GitHubRepositorySummary[]> {
+      if (!token) {
+        throw new GitHubAdapterError(
+          "GITHUB_TOKEN_MISSING",
+          "GitHub token (GITHUB_TOKEN) is not configured.",
+        );
+      }
+
+      const limit = Math.max(1, Math.min(100, listOptions?.limit ?? 100));
+      const query = listOptions?.query?.trim().toLowerCase() ?? "";
+      const url = `${apiBaseUrl}/user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner,collaborator,organization_member`;
+
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: GITHUB_ACCEPT_HEADER,
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "User-Agent": GITHUB_USER_AGENT,
+          },
+        });
+      } catch (error) {
+        const detail =
+          error instanceof Error && error.message
+            ? `: ${sanitizeMessage(error.message, token)}`
+            : "";
+        throw new GitHubAdapterError("GITHUB_NETWORK_ERROR", `GitHub API request failed${detail}`);
+      }
+
+      if (!response.ok) {
+        const detail = await parseErrorDetail(response, token);
+        throw new GitHubAdapterError(
+          "GITHUB_API_ERROR",
+          `GitHub API returned ${response.status}: ${detail}`,
+          { status: response.status },
+        );
+      }
+
+      let rawData: unknown;
+      try {
+        rawData = await response.json();
+      } catch {
+        throw new GitHubAdapterError(
+          "GITHUB_RESPONSE_INVALID",
+          "GitHub API returned a non-JSON response body.",
+          { status: response.status },
+        );
+      }
+
+      if (!Array.isArray(rawData)) {
+        throw new GitHubAdapterError(
+          "GITHUB_RESPONSE_INVALID",
+          "GitHub API returned an unexpected repository list payload.",
+          { status: response.status },
+        );
+      }
+
+      const repos: GitHubRepositorySummary[] = [];
+      for (const item of rawData) {
+        if (!item || typeof item !== "object") {
+          continue;
+        }
+        const record = item as {
+          id?: unknown;
+          name?: unknown;
+          full_name?: unknown;
+          owner?: { login?: unknown };
+          default_branch?: unknown;
+          private?: unknown;
+          description?: unknown;
+          html_url?: unknown;
+          language?: unknown;
+          pushed_at?: unknown;
+        };
+
+        if (
+          typeof record.id !== "number" ||
+          typeof record.name !== "string" ||
+          typeof record.full_name !== "string" ||
+          typeof record.owner?.login !== "string" ||
+          typeof record.html_url !== "string"
+        ) {
+          continue;
+        }
+
+        const defaultBranch =
+          typeof record.default_branch === "string" && record.default_branch.trim().length > 0
+            ? normalizeBranchName(record.default_branch)
+            : "main";
+
+        const summary: GitHubRepositorySummary = {
+          id: record.id,
+          name: record.name,
+          fullName: record.full_name,
+          owner: record.owner.login,
+          defaultBranch: defaultBranch || "main",
+          private: Boolean(record.private),
+          description:
+            typeof record.description === "string" && record.description.trim().length > 0
+              ? record.description.trim()
+              : null,
+          htmlUrl: record.html_url,
+          language:
+            typeof record.language === "string" && record.language.trim().length > 0
+              ? record.language.trim()
+              : null,
+          pushedAt:
+            typeof record.pushed_at === "string" && record.pushed_at.trim().length > 0
+              ? record.pushed_at.trim()
+              : null,
+        };
+
+        if (query.length > 0) {
+          const haystack = [
+            summary.fullName,
+            summary.name,
+            summary.owner,
+            summary.description ?? "",
+            summary.language ?? "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!haystack.includes(query)) {
+            continue;
+          }
+        }
+
+        repos.push(summary);
+        if (repos.length >= limit) {
+          break;
+        }
+      }
+
+      return repos;
     },
   };
 }

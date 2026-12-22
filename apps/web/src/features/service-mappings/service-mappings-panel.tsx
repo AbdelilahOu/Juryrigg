@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { z } from "zod";
 
 import {
@@ -12,6 +12,10 @@ import {
   FieldLabel,
   Input,
   Switch,
+  Tabs,
+  TabsList,
+  TabsPanel,
+  TabsTab,
 } from "~/components/ui";
 
 export interface ServiceMappingItem {
@@ -21,6 +25,19 @@ export interface ServiceMappingItem {
   githubRepo: string;
   defaultBranch: string;
   enabled: boolean;
+}
+
+export interface GitHubRepositoryItem {
+  id: number;
+  name: string;
+  fullName: string;
+  owner: string;
+  defaultBranch: string;
+  private: boolean;
+  description: string | null;
+  htmlUrl: string;
+  language: string | null;
+  pushedAt: string | null;
 }
 
 export interface CreateServiceMappingValues {
@@ -34,6 +51,11 @@ export interface ServiceMappingsPanelProps {
   mappings: ServiceMappingItem[];
   isLoading?: boolean;
   error?: string | null;
+  githubRepos?: GitHubRepositoryItem[];
+  isGitHubConfigured?: boolean;
+  isLoadingGitHubRepos?: boolean;
+  githubReposError?: string | null;
+  onRefreshGitHubRepos?: () => Promise<void> | void;
   onCreate: (values: CreateServiceMappingValues) => Promise<void> | void;
   onToggleEnabled: (id: string, enabled: boolean) => Promise<void> | void;
   onDelete: (id: string) => Promise<void> | void;
@@ -51,6 +73,21 @@ function resolveWebhookOrigin(): string {
   return FALLBACK_ORIGIN;
 }
 
+function formatPushedDate(value: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) {
+    return null;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(timestamp));
+}
+
 const createMappingFormSchema = z.object({
   serviceName: z.string().trim().min(1, "Service name is required").max(200),
   githubOwner: z.string().trim().min(1, "GitHub owner is required").max(100),
@@ -59,6 +96,11 @@ const createMappingFormSchema = z.object({
 });
 
 export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Element {
+  const [connectTab, setConnectTab] = createSignal<"github" | "manual">("github");
+  const [repoSearch, setRepoSearch] = createSignal("");
+  const [connectingRepoId, setConnectingRepoId] = createSignal<number | null>(null);
+  const [pickerError, setPickerError] = createSignal<string | null>(null);
+
   const [serviceName, setServiceName] = createSignal("");
   const [githubOwner, setGithubOwner] = createSignal("");
   const [githubRepo, setGithubRepo] = createSignal("");
@@ -95,6 +137,37 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
     ] as const;
   };
 
+  const connectedRepoKeys = createMemo(() => {
+    const keys = new Set<string>();
+    for (const mapping of props.mappings) {
+      keys.add(`${mapping.githubOwner.toLowerCase()}/${mapping.githubRepo.toLowerCase()}`);
+      keys.add(mapping.serviceName.toLowerCase());
+    }
+    return keys;
+  });
+
+  const filteredGitHubRepos = createMemo(() => {
+    const allRepos = props.githubRepos ?? [];
+    const needle = repoSearch().trim().toLowerCase();
+    if (!needle) {
+      return allRepos;
+    }
+    return allRepos.filter((repo) => {
+      const haystack = [
+        repo.fullName,
+        repo.name,
+        repo.owner,
+        repo.description ?? "",
+        repo.language ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  });
+
+  const isGitHubConfigured = () => props.isGitHubConfigured !== false;
+
   const handleCopyEndpoint = async (key: string, url: string) => {
     try {
       await navigator.clipboard?.writeText(url);
@@ -107,6 +180,26 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
       }, 2000);
     } catch {
       // Clipboard API unavailable in restricted contexts; ignore silently
+    }
+  };
+
+  const handleConnectGitHubRepo = async (repo: GitHubRepositoryItem) => {
+    setPickerError(null);
+    setActionError(null);
+    setConnectingRepoId(repo.id);
+    try {
+      await props.onCreate({
+        serviceName: repo.fullName,
+        githubOwner: repo.owner,
+        githubRepo: repo.name,
+        defaultBranch: repo.defaultBranch || "main",
+      });
+    } catch (error) {
+      setPickerError(
+        error instanceof Error ? error.message : `Failed to connect ${repo.fullName}.`,
+      );
+    } finally {
+      setConnectingRepoId(null);
     }
   };
 
@@ -226,86 +319,405 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
 
       <Card
         title="Connect a Project"
-        description="Link a Cloudflare Worker/Pages service name or GitHub repo slug to its GitHub repository and protected default branch."
+        description="Search and connect your GitHub repositories in one click, or map a custom Cloudflare Worker service name manually."
       >
-        <form onSubmit={handleSubmit} novalidate class="space-y-4">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <Field name="serviceName">
-              <FieldLabel>Service Name</FieldLabel>
-              <Input
-                id="service-name"
-                type="text"
-                placeholder="AbdelilahOu/Ar7al.dev"
-                value={serviceName()}
-                onValueChange={setServiceName}
-                class="font-mono"
-              />
-              <FieldDescription>
-                Matches the Worker name or owner/repo string sent in webhook payloads.
-              </FieldDescription>
-            </Field>
+        <Tabs
+          value={connectTab()}
+          onValueChange={(next) => {
+            if (next === "github" || next === "manual") {
+              setConnectTab(next);
+            }
+          }}
+          class="space-y-4"
+        >
+          <TabsList aria-label="Project connection method" class="w-fit">
+            <TabsTab value="github">GitHub Repositories</TabsTab>
+            <TabsTab value="manual">Manual / Worker</TabsTab>
+          </TabsList>
 
-            <Field name="githubOwner">
-              <FieldLabel>GitHub Owner</FieldLabel>
-              <Input
-                id="github-owner"
-                type="text"
-                placeholder="AbdelilahOu"
-                value={githubOwner()}
-                onValueChange={setGithubOwner}
-                class="font-mono"
-              />
-              <FieldDescription>
-                GitHub username or organization that owns the repo.
-              </FieldDescription>
-            </Field>
+          <TabsPanel value="github" class="space-y-4">
+            <Show
+              when={isGitHubConfigured()}
+              fallback={
+                <div class="space-y-3 rounded-none border border-zinc-800 bg-zinc-950 p-4">
+                  <div class="flex items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      class="mt-1 h-2 w-2 shrink-0 rounded-none bg-amber-400"
+                    />
+                    <div class="space-y-1">
+                      <p class="text-xs font-semibold text-zinc-100">
+                        GitHub token (GITHUB_TOKEN) is not configured
+                      </p>
+                      <p class="text-xs leading-relaxed text-zinc-400">
+                        Add a GitHub personal access token to your server environment to search and
+                        connect your repositories in one click. You can still link a repository
+                        manually below.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setConnectTab("manual");
+                      }}
+                    >
+                      Switch to Manual / Worker
+                    </Button>
+                    <Button href="/docs#self-hosting" variant="secondary" size="sm">
+                      Self-Hosting Docs
+                    </Button>
+                  </div>
+                </div>
+              }
+            >
+              <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div class="relative flex-1">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500"
+                  >
+                    <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.5" />
+                    <path
+                      d="M10.75 10.75L14 14"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="square"
+                    />
+                  </svg>
+                  <input
+                    id="github-repo-search"
+                    type="search"
+                    aria-label="Search GitHub repositories"
+                    placeholder="Search your GitHub repositories..."
+                    value={repoSearch()}
+                    onInput={(event) => setRepoSearch(event.currentTarget.value)}
+                    class="w-full rounded-none border border-zinc-800 bg-zinc-950 py-2 pr-9 pl-9 font-mono text-[13px] text-zinc-50 placeholder:text-zinc-600 transition-colors hover:border-zinc-700 focus:border-zinc-400 focus:outline-none"
+                  />
+                  <Show when={repoSearch().length > 0}>
+                    <button
+                      type="button"
+                      aria-label="Clear repository search"
+                      onClick={() => setRepoSearch("")}
+                      class="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer px-1 font-mono text-xs text-zinc-500 hover:text-zinc-200"
+                    >
+                      ×
+                    </button>
+                  </Show>
+                </div>
 
-            <Field name="githubRepo">
-              <FieldLabel>GitHub Repo</FieldLabel>
-              <Input
-                id="github-repo"
-                type="text"
-                placeholder="Ar7al.dev"
-                value={githubRepo()}
-                onValueChange={setGithubRepo}
-                class="font-mono"
-              />
-              <FieldDescription>Repository name without the owner prefix.</FieldDescription>
-            </Field>
+                <Show when={props.onRefreshGitHubRepos}>
+                  {(refresh) => (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      disabled={props.isLoadingGitHubRepos}
+                      onClick={() => refresh()()}
+                    >
+                      {props.isLoadingGitHubRepos ? "Refreshing..." : "Refresh"}
+                    </Button>
+                  )}
+                </Show>
+              </div>
 
-            <Field name="defaultBranch">
-              <FieldLabel>Default Branch</FieldLabel>
-              <Input
-                id="default-branch"
-                type="text"
-                placeholder="main"
-                value={defaultBranch()}
-                onValueChange={setDefaultBranch}
-                class="font-mono"
-              />
-              <FieldDescription>
-                Protected base branch for fix PRs. Juryrigg always opens a separate branch.
-              </FieldDescription>
-            </Field>
-          </div>
+              <Show when={pickerError()}>
+                {(message) => (
+                  <p
+                    role="alert"
+                    class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
+                  >
+                    {message()}
+                  </p>
+                )}
+              </Show>
 
-          <Show when={formError()}>
-            {(message) => (
-              <p
-                role="alert"
-                class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
+              <Show
+                when={!props.isLoadingGitHubRepos}
+                fallback={
+                  <div
+                    role="status"
+                    class="flex items-center justify-center gap-2.5 rounded-none border border-zinc-800 bg-zinc-950 py-10 text-xs text-zinc-400"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="h-2 w-2 animate-pulse rounded-none bg-zinc-400"
+                    />
+                    <span>Loading repositories from GitHub...</span>
+                  </div>
+                }
               >
-                {message()}
-              </p>
-            )}
-          </Show>
+                <Show
+                  when={!props.githubReposError}
+                  fallback={
+                    <div
+                      role="alert"
+                      class="flex flex-col gap-3 rounded-none border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <span>{props.githubReposError}</span>
+                      <Show when={props.onRefreshGitHubRepos}>
+                        {(refresh) => (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => refresh()()}
+                          >
+                            Retry
+                          </Button>
+                        )}
+                      </Show>
+                    </div>
+                  }
+                >
+                  <Show
+                    when={(props.githubRepos?.length ?? 0) > 0}
+                    fallback={
+                      <EmptyState
+                        title="No GitHub repositories found"
+                        description="No repositories were returned for the configured GITHUB_TOKEN. Verify your token scopes or connect a repository manually."
+                        action={
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setConnectTab("manual");
+                            }}
+                          >
+                            Enter Manually
+                          </Button>
+                        }
+                      />
+                    }
+                  >
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between text-[11px] uppercase tracking-[0.06em] text-zinc-500">
+                        <span>
+                          Showing {filteredGitHubRepos().length} of {props.githubRepos?.length ?? 0}{" "}
+                          {(props.githubRepos?.length ?? 0) === 1 ? "repository" : "repositories"}
+                        </span>
+                        <span>Sorted by recent push</span>
+                      </div>
 
-          <div class="flex justify-end">
-            <Button type="submit" variant="primary" disabled={isCreating()}>
-              {isCreating() ? "Connecting..." : "Connect Project"}
-            </Button>
-          </div>
-        </form>
+                      <Show
+                        when={filteredGitHubRepos().length > 0}
+                        fallback={
+                          <div class="flex flex-col items-center justify-center gap-3 rounded-none border border-dashed border-zinc-800 bg-zinc-950 px-4 py-8 text-center">
+                            <p class="text-xs text-zinc-400">
+                              No repositories match{" "}
+                              <span class="text-zinc-100">{repoSearch()}</span>
+                            </p>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setRepoSearch("");
+                              }}
+                            >
+                              Clear search
+                            </Button>
+                          </div>
+                        }
+                      >
+                        <ul
+                          aria-label="Available GitHub repositories"
+                          class="max-h-80 divide-y divide-zinc-800 overflow-y-auto rounded-none border border-zinc-800 bg-zinc-950"
+                        >
+                          <For each={filteredGitHubRepos()}>
+                            {(repo) => {
+                              const isConnected = () =>
+                                connectedRepoKeys().has(repo.fullName.toLowerCase()) ||
+                                connectedRepoKeys().has(
+                                  `${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}`,
+                                );
+                              const isConnecting = () => connectingRepoId() === repo.id;
+                              const isBusy = () => connectingRepoId() !== null;
+                              const pushedLabel = () => formatPushedDate(repo.pushedAt);
+
+                              return (
+                                <li class="flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-[#111113] sm:flex-row sm:items-center sm:justify-between">
+                                  <div class="min-w-0 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                      <span class="truncate text-xs font-bold text-zinc-50 sm:text-sm">
+                                        {repo.fullName}
+                                      </span>
+                                      <span
+                                        class={`rounded-none border px-1.5 py-0.5 text-[10px] uppercase tracking-[0.06em] ${
+                                          repo.private
+                                            ? "border-zinc-700 bg-zinc-900 text-zinc-300"
+                                            : "border-zinc-800 bg-[#111113] text-zinc-500"
+                                        }`}
+                                      >
+                                        {repo.private ? "Private" : "Public"}
+                                      </span>
+                                      <span class="inline-flex items-center gap-1 rounded-none border border-zinc-800 bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                                        <span class="uppercase tracking-[0.06em] text-zinc-500">
+                                          branch
+                                        </span>
+                                        <span>{repo.defaultBranch}</span>
+                                      </span>
+                                      <Show when={repo.language}>
+                                        {(lang) => (
+                                          <span class="text-[10px] uppercase tracking-[0.06em] text-zinc-500">
+                                            {lang()}
+                                          </span>
+                                        )}
+                                      </Show>
+                                    </div>
+                                    <Show when={repo.description || pushedLabel()}>
+                                      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500">
+                                        <Show when={repo.description}>
+                                          {(desc) => <span class="truncate">{desc()}</span>}
+                                        </Show>
+                                        <Show when={repo.description && pushedLabel()}>
+                                          <span aria-hidden="true">·</span>
+                                        </Show>
+                                        <Show when={pushedLabel()}>
+                                          {(date) => <span class="shrink-0">Updated {date()}</span>}
+                                        </Show>
+                                      </div>
+                                    </Show>
+                                  </div>
+
+                                  <div class="shrink-0">
+                                    <Show
+                                      when={!isConnected()}
+                                      fallback={
+                                        <span class="inline-flex items-center gap-1.5 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-emerald-300">
+                                          <span
+                                            aria-hidden="true"
+                                            class="h-1.5 w-1.5 rounded-none bg-emerald-400"
+                                          />
+                                          Connected
+                                        </span>
+                                      }
+                                    >
+                                      <Button
+                                        type="button"
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={isBusy()}
+                                        aria-label={`Connect ${repo.fullName}`}
+                                        onClick={() => handleConnectGitHubRepo(repo)}
+                                      >
+                                        {isConnecting() ? "Connecting..." : "Connect"}
+                                      </Button>
+                                    </Show>
+                                  </div>
+                                </li>
+                              );
+                            }}
+                          </For>
+                        </ul>
+                      </Show>
+                    </div>
+                  </Show>
+                </Show>
+              </Show>
+
+              <p class="text-[11px] text-zinc-500">
+                Clicking Connect automatically sets service name, owner, repository, and default
+                branch. Mapping a custom Cloudflare Worker script name?{" "}
+                <button
+                  type="button"
+                  onClick={() => setConnectTab("manual")}
+                  class="cursor-pointer text-zinc-300 underline underline-offset-4 hover:text-zinc-50"
+                >
+                  Use Manual / Worker
+                </button>
+                .
+              </p>
+            </Show>
+          </TabsPanel>
+
+          <TabsPanel value="manual">
+            <form onSubmit={handleSubmit} novalidate class="space-y-4">
+              <div class="grid gap-4 sm:grid-cols-2">
+                <Field name="serviceName">
+                  <FieldLabel>Service Name</FieldLabel>
+                  <Input
+                    id="service-name"
+                    type="text"
+                    placeholder="AbdelilahOu/Ar7al.dev"
+                    value={serviceName()}
+                    onValueChange={setServiceName}
+                    class="font-mono"
+                  />
+                  <FieldDescription>
+                    Matches the Worker name or owner/repo string sent in webhook payloads.
+                  </FieldDescription>
+                </Field>
+
+                <Field name="githubOwner">
+                  <FieldLabel>GitHub Owner</FieldLabel>
+                  <Input
+                    id="github-owner"
+                    type="text"
+                    placeholder="AbdelilahOu"
+                    value={githubOwner()}
+                    onValueChange={setGithubOwner}
+                    class="font-mono"
+                  />
+                  <FieldDescription>
+                    GitHub username or organization that owns the repo.
+                  </FieldDescription>
+                </Field>
+
+                <Field name="githubRepo">
+                  <FieldLabel>GitHub Repo</FieldLabel>
+                  <Input
+                    id="github-repo"
+                    type="text"
+                    placeholder="Ar7al.dev"
+                    value={githubRepo()}
+                    onValueChange={setGithubRepo}
+                    class="font-mono"
+                  />
+                  <FieldDescription>Repository name without the owner prefix.</FieldDescription>
+                </Field>
+
+                <Field name="defaultBranch">
+                  <FieldLabel>Default Branch</FieldLabel>
+                  <Input
+                    id="default-branch"
+                    type="text"
+                    placeholder="main"
+                    value={defaultBranch()}
+                    onValueChange={setDefaultBranch}
+                    class="font-mono"
+                  />
+                  <FieldDescription>
+                    Protected base branch for fix PRs. Juryrigg always opens a separate branch.
+                  </FieldDescription>
+                </Field>
+              </div>
+
+              <Show when={formError()}>
+                {(message) => (
+                  <p
+                    role="alert"
+                    class="rounded-none border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300"
+                  >
+                    {message()}
+                  </p>
+                )}
+              </Show>
+
+              <div class="flex justify-end">
+                <Button type="submit" variant="primary" disabled={isCreating()}>
+                  {isCreating() ? "Connecting..." : "Connect Project"}
+                </Button>
+              </div>
+            </form>
+          </TabsPanel>
+        </Tabs>
       </Card>
 
       <Card
@@ -341,7 +753,7 @@ export function ServiceMappingsPanel(props: ServiceMappingsPanelProps): JSX.Elem
             fallback={
               <EmptyState
                 title="No connected projects yet"
-                description="Use the form above to link your first Worker or GitHub repository so Juryrigg can inspect errors and propose fix PRs."
+                description="Search and connect one of your GitHub repositories above, or add a custom Worker mapping so Juryrigg can inspect errors and propose fix PRs."
               />
             }
           >

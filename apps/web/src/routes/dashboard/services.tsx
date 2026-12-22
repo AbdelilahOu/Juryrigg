@@ -10,6 +10,7 @@ export default function DashboardServicesRoute(): JSX.Element {
   const queryClient = useQueryClient();
 
   const mappingsQuery = useQuery(() => orpc.serviceMappings.list.queryOptions());
+  const githubReposQuery = useQuery(() => orpc.serviceMappings.listGitHubRepos.queryOptions());
 
   const invalidateMappings = () =>
     queryClient.invalidateQueries({
@@ -40,7 +41,7 @@ export default function DashboardServicesRoute(): JSX.Element {
       <DashboardShell
         currentPath="/dashboard/services"
         title="Projects"
-        subtitle="Connect Cloudflare Workers and Pages services to their GitHub repositories."
+        subtitle="Search and connect your GitHub repositories or link Cloudflare Workers services."
       >
         <ServiceMappingsPanel
           mappings={mappingsQuery.isPending || mappingsQuery.isError ? [] : mappingsQuery.data}
@@ -50,6 +51,25 @@ export default function DashboardServicesRoute(): JSX.Element {
               ? (mappingsQuery.error?.message ?? "Failed to load service mappings.")
               : null
           }
+          githubRepos={
+            githubReposQuery.isPending || githubReposQuery.isError
+              ? []
+              : githubReposQuery.data.repositories
+          }
+          isGitHubConfigured={
+            githubReposQuery.isPending || githubReposQuery.isError
+              ? true
+              : githubReposQuery.data.configured
+          }
+          isLoadingGitHubRepos={githubReposQuery.isPending}
+          githubReposError={
+            githubReposQuery.isError
+              ? (githubReposQuery.error?.message ?? "Failed to load GitHub repositories.")
+              : null
+          }
+          onRefreshGitHubRepos={async () => {
+            await githubReposQuery.refetch();
+          }}
           onCreate={async (values) => {
             await createMutation.mutate(values);
           }}

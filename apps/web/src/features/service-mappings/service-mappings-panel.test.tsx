@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ServiceMappingsPanel, type ServiceMappingItem } from "./service-mappings-panel";
+import {
+  ServiceMappingsPanel,
+  type GitHubRepositoryItem,
+  type ServiceMappingItem,
+} from "./service-mappings-panel";
 
 const sampleMappings: ServiceMappingItem[] = [
   {
@@ -22,16 +26,135 @@ const sampleMappings: ServiceMappingItem[] = [
   },
 ];
 
+const sampleGitHubRepos: GitHubRepositoryItem[] = [
+  {
+    id: 1001,
+    name: "api-service",
+    fullName: "acme-org/api-service",
+    owner: "acme-org",
+    defaultBranch: "main",
+    private: true,
+    description: "Core API Cloudflare Worker",
+    htmlUrl: "https://github.com/acme-org/api-service",
+    language: "TypeScript",
+    pushedAt: "2026-12-21T10:00:00Z",
+  },
+  {
+    id: 1002,
+    name: "billing-app",
+    fullName: "acme-org/billing-app",
+    owner: "acme-org",
+    defaultBranch: "release",
+    private: false,
+    description: "Billing dashboard and webhooks",
+    htmlUrl: "https://github.com/acme-org/billing-app",
+    language: "TypeScript",
+    pushedAt: "2026-12-20T12:00:00Z",
+  },
+];
+
 describe("ServiceMappingsPanel", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it("renders onboarding explainer, realistic placeholders, and an empty state when no projects exist", () => {
-    const { getByLabelText, getByText } = render(() => (
+  it("searches GitHub repositories and connects a selected repository in one click", async () => {
+    const onCreate = vi.fn(async () => {});
+    const { getAllByText, getByLabelText, getByRole, getByText, queryByText } = render(() => (
+      <ServiceMappingsPanel
+        mappings={[sampleMappings[0]!]}
+        githubRepos={sampleGitHubRepos}
+        isGitHubConfigured={true}
+        onCreate={onCreate}
+        onToggleEnabled={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    ));
+
+    // Already-connected repo shows Connected badge; unconnected repo shows Connect button
+    expect(getAllByText("acme-org/api-service")).toHaveLength(2);
+    expect(getByText("Connected")).toBeTruthy();
+    expect(getByText("acme-org/billing-app")).toBeTruthy();
+
+    // Filter repos by typing in the search bar
+    const searchInput = getByLabelText("Search GitHub repositories") as HTMLInputElement;
+    await fireEvent.input(searchInput, { target: { value: "billing" } });
+
+    await waitFor(() => {
+      expect(queryByText("Core API Cloudflare Worker")).toBeNull();
+      expect(getByText("acme-org/billing-app")).toBeTruthy();
+    });
+
+    // Clicking Connect links the repository directly without filling out manual fields
+    const connectBtn = getByRole("button", { name: "Connect acme-org/billing-app" });
+    await fireEvent.click(connectBtn);
+
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledWith({
+        serviceName: "acme-org/billing-app",
+        githubOwner: "acme-org",
+        githubRepo: "billing-app",
+        defaultBranch: "release",
+      });
+    });
+  });
+
+  it("shows a helpful setup callout when GITHUB_TOKEN is unconfigured and allows switching to manual mode", async () => {
+    const { getByRole, getByText, getByLabelText } = render(() => (
       <ServiceMappingsPanel
         mappings={[]}
+        githubRepos={[]}
+        isGitHubConfigured={false}
+        onCreate={vi.fn()}
+        onToggleEnabled={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    ));
+
+    expect(getByText("GitHub token (GITHUB_TOKEN) is not configured")).toBeTruthy();
+    expect(getByRole("link", { name: "Self-Hosting Docs" }).getAttribute("href")).toBe(
+      "/docs#self-hosting",
+    );
+
+    await fireEvent.click(getByRole("button", { name: "Switch to Manual / Worker" }));
+
+    await waitFor(() => {
+      expect((getByLabelText("Service Name") as HTMLInputElement).placeholder).toBe(
+        "AbdelilahOu/Ar7al.dev",
+      );
+      expect((getByLabelText("GitHub Owner") as HTMLInputElement).placeholder).toBe("AbdelilahOu");
+      expect((getByLabelText("GitHub Repo") as HTMLInputElement).placeholder).toBe("Ar7al.dev");
+      expect((getByLabelText("Default Branch") as HTMLInputElement).placeholder).toBe("main");
+    });
+  });
+
+  it("shows GitHub API error state and supports retrying repository fetch", async () => {
+    const onRefresh = vi.fn(async () => {});
+    const { getByRole } = render(() => (
+      <ServiceMappingsPanel
+        mappings={[]}
+        githubRepos={[]}
+        isGitHubConfigured={true}
+        githubReposError="GitHub API returned 401: Bad credentials"
+        onRefreshGitHubRepos={onRefresh}
+        onCreate={vi.fn()}
+        onToggleEnabled={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    ));
+
+    expect(getByRole("alert").textContent).toContain("Bad credentials");
+    await fireEvent.click(getByRole("button", { name: "Retry" }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders onboarding explainer and an empty state when no projects exist", () => {
+    const { getByText } = render(() => (
+      <ServiceMappingsPanel
+        mappings={[]}
+        githubRepos={sampleGitHubRepos}
+        isGitHubConfigured={true}
         onCreate={vi.fn()}
         onToggleEnabled={vi.fn()}
         onDelete={vi.fn()}
@@ -41,13 +164,6 @@ describe("ServiceMappingsPanel", () => {
     expect(getByText("Why link your projects?")).toBeTruthy();
     expect(getByText("Connected Projects")).toBeTruthy();
     expect(getByText("No connected projects yet")).toBeTruthy();
-
-    expect((getByLabelText("Service Name") as HTMLInputElement).placeholder).toBe(
-      "AbdelilahOu/Ar7al.dev",
-    );
-    expect((getByLabelText("GitHub Owner") as HTMLInputElement).placeholder).toBe("AbdelilahOu");
-    expect((getByLabelText("GitHub Repo") as HTMLInputElement).placeholder).toBe("Ar7al.dev");
-    expect((getByLabelText("Default Branch") as HTMLInputElement).placeholder).toBe("main");
   });
 
   it("renders copyable GitHub and Cloudflare webhook endpoints", async () => {
@@ -109,7 +225,7 @@ describe("ServiceMappingsPanel", () => {
     expect(getByText("Disabled")).toBeTruthy();
   });
 
-  it("validates required fields and submits a new project connection", async () => {
+  it("validates required fields and submits a new project connection in Manual / Worker mode", async () => {
     const onCreate = vi.fn(async () => {});
     const { getByLabelText, getByRole } = render(() => (
       <ServiceMappingsPanel
@@ -120,7 +236,9 @@ describe("ServiceMappingsPanel", () => {
       />
     ));
 
-    const submitButton = getByRole("button", { name: "Connect Project" });
+    await fireEvent.click(getByRole("tab", { name: "Manual / Worker" }));
+
+    const submitButton = await screen.findByRole("button", { name: "Connect Project" });
 
     // Empty submission triggers validation error
     await fireEvent.click(submitButton);

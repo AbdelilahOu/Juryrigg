@@ -144,4 +144,75 @@ describe("serviceMappings oRPC router", () => {
     });
     expect(deleted.deleted).toBe(true);
   });
+
+  it("lists accessible GitHub repositories for authenticated users and rejects anonymous callers", async () => {
+    const receivedQueries: Array<string | undefined> = [];
+    const { ownerClient, anonymousClient } = createOwnershipTestClients({
+      db: testDb.db,
+      githubRepos: {
+        isConfigured: () => true,
+        async listAccessibleRepositories(options) {
+          receivedQueries.push(options?.query);
+          return [
+            {
+              id: 501,
+              name: "edge-api",
+              fullName: "acme/edge-api",
+              owner: "acme",
+              defaultBranch: "main",
+              private: true,
+              description: "Edge API worker",
+              htmlUrl: "https://github.com/acme/edge-api",
+              language: "TypeScript",
+              pushedAt: "2026-12-21T08:00:00Z",
+            },
+          ];
+        },
+      },
+    });
+
+    await expectUnauthorized(anonymousClient.serviceMappings.listGitHubRepos());
+
+    const result = await ownerClient.serviceMappings.listGitHubRepos({ query: "edge" });
+    expect(result.configured).toBe(true);
+    expect(result.repositories).toHaveLength(1);
+    expect(result.repositories[0]?.fullName).toBe("acme/edge-api");
+    expect(receivedQueries).toEqual(["edge"]);
+  });
+
+  it("returns configured: false when githubRepos port is missing or unconfigured", async () => {
+    const { ownerClient: noPortClient } = createOwnershipTestClients({ db: testDb.db });
+    expect(await noPortClient.serviceMappings.listGitHubRepos()).toEqual({
+      configured: false,
+      repositories: [],
+    });
+
+    const { ownerClient: unconfiguredClient } = createOwnershipTestClients({
+      db: testDb.db,
+      githubRepos: {
+        isConfigured: () => false,
+        async listAccessibleRepositories() {
+          throw new Error("should not be called");
+        },
+      },
+    });
+    expect(await unconfiguredClient.serviceMappings.listGitHubRepos()).toEqual({
+      configured: false,
+      repositories: [],
+    });
+  });
+
+  it("maps upstream GitHub repository fetch failures to BAD_GATEWAY", async () => {
+    const { ownerClient } = createOwnershipTestClients({
+      db: testDb.db,
+      githubRepos: {
+        isConfigured: () => true,
+        async listAccessibleRepositories() {
+          throw new Error("GitHub API returned 401: Bad credentials");
+        },
+      },
+    });
+
+    await expectOrpcError(ownerClient.serviceMappings.listGitHubRepos(), ["BAD_GATEWAY"]);
+  });
 });

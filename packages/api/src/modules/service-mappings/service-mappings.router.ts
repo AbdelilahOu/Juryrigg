@@ -3,6 +3,8 @@ import {
   createServiceMappingInputSchema,
   deleteServiceMappingInputSchema,
   deleteServiceMappingOutputSchema,
+  listGitHubReposInputSchema,
+  listGitHubReposOutputSchema,
   listServiceMappingsInputSchema,
   serviceMappingOutputSchema,
   updateServiceMappingInputSchema,
@@ -10,11 +12,19 @@ import {
 import {
   createServiceMapping,
   deleteServiceMapping,
+  listGitHubRepositories,
   listServiceMappings,
   updateServiceMapping,
 } from "./service-mappings.service";
 
 export const serviceMappingsRouter = {
+  listGitHubRepos: protectedProcedure
+    .input(listGitHubReposInputSchema)
+    .output(listGitHubReposOutputSchema)
+    .handler(({ context, input }) => {
+      return listGitHubRepositories(context.githubRepos, input);
+    }),
+
   list: protectedProcedure
     .input(listServiceMappingsInputSchema)
     .output(serviceMappingOutputSchema.array())
