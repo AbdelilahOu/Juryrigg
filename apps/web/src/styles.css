@@ -14,6 +14,10 @@
   color-scheme: dark;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 html,
 body {
   background-color: #09090b;
@@ -25,4 +29,148 @@ body {
 
 body {
   @apply bg-[#09090b] text-[#f4f4f5] antialiased selection:bg-zinc-50 selection:text-zinc-950;
+}
+
+/* Architectural grid & marketing animation primitives */
+.jr-grid-surface {
+  background-image:
+    linear-gradient(to right, rgba(39, 39, 42, 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(39, 39, 42, 0.45) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.jr-dot-surface {
+  background-image: radial-gradient(rgba(113, 113, 122, 0.35) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@keyframes jr-flow-dash {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes jr-flow-dash-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 36;
+  }
+}
+
+@keyframes jr-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes jr-scan {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.45;
+  }
+  85% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(400%);
+    opacity: 0;
+  }
+}
+
+@keyframes jr-beacon {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes jr-bar-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes jr-caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.jr-animate-flow {
+  stroke-dasharray: 5 4;
+  animation: jr-flow-dash 1.8s linear infinite;
+}
+
+.jr-animate-flow-slow {
+  stroke-dasharray: 6 6;
+  animation: jr-flow-dash 3s linear infinite;
+}
+
+.jr-animate-flow-reverse {
+  stroke-dasharray: 5 4;
+  animation: jr-flow-dash-reverse 2.2s linear infinite;
+}
+
+.jr-animate-fade-up {
+  animation: jr-fade-up 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.jr-animate-scan {
+  animation: jr-scan 5.5s linear infinite;
+}
+
+.jr-animate-beacon {
+  animation: jr-beacon 2.2s ease-in-out infinite;
+}
+
+.jr-animate-bar {
+  transform-origin: left center;
+  animation: jr-bar-fill 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.jr-animate-caret {
+  animation: jr-caret 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .jr-animate-flow,
+  .jr-animate-flow-slow,
+  .jr-animate-flow-reverse,
+  .jr-animate-fade-up,
+  .jr-animate-scan,
+  .jr-animate-beacon,
+  .jr-animate-bar,
+  .jr-animate-caret {
+    animation: none !important;
+  }
 }

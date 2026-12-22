@@ -35,6 +35,14 @@ export default function Header(): JSX.Element {
             Overview
           </Button>
           <Button
+            href="/docs"
+            variant="ghost"
+            size="sm"
+            class="rounded-none text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa] focus-visible:outline-zinc-100"
+          >
+            Docs
+          </Button>
+          <Button
             href="/dashboard"
             variant="ghost"
             size="sm"
