@@ -3,12 +3,46 @@ import { serviceMappings, type ServiceMapping } from "@Juryrigg/db/schema/servic
 import { ORPCError } from "@orpc/server";
 import { and, desc, eq, ne } from "drizzle-orm";
 
+import type { GitHubRepositoriesPort, GitHubRepositorySummary } from "./service-mappings.ports";
 import type {
   CreateServiceMappingInput,
   DeleteServiceMappingInput,
+  ListGitHubReposInput,
+  ListGitHubReposOutput,
   ListServiceMappingsInput,
   UpdateServiceMappingInput,
 } from "./service-mappings.schemas";
+
+export async function listGitHubRepositories(
+  githubRepos: GitHubRepositoriesPort | undefined,
+  input?: ListGitHubReposInput,
+): Promise<ListGitHubReposOutput> {
+  if (!githubRepos || !githubRepos.isConfigured()) {
+    return {
+      configured: false,
+      repositories: [],
+    };
+  }
+
+  let repositories: GitHubRepositorySummary[];
+  try {
+    repositories = await githubRepos.listAccessibleRepositories({
+      query: input?.query,
+    });
+  } catch (error) {
+    throw new ORPCError("BAD_GATEWAY", {
+      message:
+        error instanceof Error && error.message
+          ? error.message
+          : "Failed to load repositories from GitHub.",
+    });
+  }
+
+  return {
+    configured: true,
+    repositories,
+  };
+}
 
 export async function listServiceMappings(
   db: Database,

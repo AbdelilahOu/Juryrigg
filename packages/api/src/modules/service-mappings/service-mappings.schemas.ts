@@ -48,7 +48,34 @@ export const deleteServiceMappingOutputSchema = z.strictObject({
   deleted: z.literal(true),
 });
 
+export const githubRepositorySchema = z.strictObject({
+  id: z.number().int(),
+  name: z.string().min(1),
+  fullName: z.string().min(1),
+  owner: z.string().min(1),
+  defaultBranch: z.string().min(1),
+  private: z.boolean(),
+  description: z.string().nullable(),
+  htmlUrl: z.string().url(),
+  language: z.string().nullable(),
+  pushedAt: z.string().nullable(),
+});
+
+export const listGitHubReposInputSchema = z
+  .strictObject({
+    query: z.string().trim().max(100).optional(),
+  })
+  .optional();
+
+export const listGitHubReposOutputSchema = z.strictObject({
+  configured: z.boolean(),
+  repositories: githubRepositorySchema.array(),
+});
+
 export type ListServiceMappingsInput = z.infer<typeof listServiceMappingsInputSchema>;
 export type CreateServiceMappingInput = z.infer<typeof createServiceMappingInputSchema>;
 export type UpdateServiceMappingInput = z.infer<typeof updateServiceMappingInputSchema>;
 export type DeleteServiceMappingInput = z.infer<typeof deleteServiceMappingInputSchema>;
+export type GitHubRepositoryOutput = z.infer<typeof githubRepositorySchema>;
+export type ListGitHubReposInput = z.infer<typeof listGitHubReposInputSchema>;
+export type ListGitHubReposOutput = z.infer<typeof listGitHubReposOutputSchema>;

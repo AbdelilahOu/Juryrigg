@@ -17,6 +17,7 @@ import { expect } from "vite-plus/test";
 
 import type { Context } from "./context";
 import type { DedupKvStore } from "./modules/ingestion/dedup.service";
+import type { GitHubRepositoriesPort } from "./modules/service-mappings/service-mappings.ports";
 import { appRouter, type AppRouter } from "./routers/index";
 
 export type TestSessionOverrides = {
@@ -71,6 +72,7 @@ export function createTestDbStub(): Database {
 export type CreateTestClientOptions<TRouter extends AnyRouter = AppRouter> = {
   db?: Database;
   session?: Session | null;
+  githubRepos?: GitHubRepositoriesPort;
   router?: TRouter;
 };
 
@@ -85,6 +87,7 @@ export function createTestClient<TRouter extends AnyRouter = AppRouter>(
   const context: Context = {
     db: options.db ?? createTestDbStub(),
     session: options.session ?? null,
+    githubRepos: options.githubRepos,
   };
 
   return createRouterClient(router, {
@@ -94,6 +97,7 @@ export function createTestClient<TRouter extends AnyRouter = AppRouter>(
 
 export type CreateOwnershipTestClientsOptions<TRouter extends AnyRouter = AppRouter> = {
   db?: Database;
+  githubRepos?: GitHubRepositoriesPort;
   router?: TRouter;
 };
 
@@ -127,9 +131,24 @@ export function createOwnershipTestClients<TRouter extends AnyRouter = AppRouter
   return {
     ownerSession,
     otherSession,
-    ownerClient: createTestClient({ db, session: ownerSession, router: options.router }),
-    otherClient: createTestClient({ db, session: otherSession, router: options.router }),
-    anonymousClient: createTestClient({ db, session: null, router: options.router }),
+    ownerClient: createTestClient({
+      db,
+      session: ownerSession,
+      githubRepos: options.githubRepos,
+      router: options.router,
+    }),
+    otherClient: createTestClient({
+      db,
+      session: otherSession,
+      githubRepos: options.githubRepos,
+      router: options.router,
+    }),
+    anonymousClient: createTestClient({
+      db,
+      session: null,
+      githubRepos: options.githubRepos,
+      router: options.router,
+    }),
   };
 }
 

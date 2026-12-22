@@ -1,8 +1,9 @@
 import type { Context as ApiContext } from "@Juryrigg/api/context";
 import type { Context as HonoContext } from "hono";
 
-import { getDb } from "./services";
-import { createAuth } from "./services";
+import { ENV } from "./env.server";
+import { createGitHubAdapter } from "./github";
+import { createAuth, getDb } from "./services";
 
 export type CreateContextOptions = {
   context: HonoContext;
@@ -18,6 +19,7 @@ export async function createContext({ context }: CreateContextOptions): Promise<
   return {
     db,
     session,
+    githubRepos: createGitHubAdapter({ token: ENV.GITHUB_TOKEN }),
   };
 }
 

@@ -536,3 +536,135 @@ describe("GitHub pull request head branch lookup", () => {
     ).toBeNull();
   });
 });
+
+describe("GitHub adapter listAccessibleRepositories", () => {
+  it("reports configuration status accurately and rejects listing when token is absent", async () => {
+    const unconfigured = createGitHubAdapter({
+      token: "   ",
+      fetchImpl: async () => {
+        throw new Error("should not call fetch");
+      },
+    });
+    expect(unconfigured.isConfigured()).toBe(false);
+    await expect(unconfigured.listAccessibleRepositories()).rejects.toMatchObject({
+      name: "GitHubAdapterError",
+      code: "GITHUB_TOKEN_MISSING",
+    });
+
+    const configured = createGitHubAdapter({ token: FAKE_TOKEN });
+    expect(configured.isConfigured()).toBe(true);
+  });
+
+  it("lists accessible repositories, normalizes fields, and filters by query", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify([
+          {
+            id: 101,
+            name: "api-service",
+            full_name: "acme-org/api-service",
+            owner: { login: "acme-org" },
+            default_branch: "refs/heads/main",
+            private: true,
+            description: "Cloudflare Worker API",
+            html_url: "https://github.com/acme-org/api-service",
+            language: "TypeScript",
+            pushed_at: "2026-12-20T10:00:00Z",
+          },
+          {
+            id: 102,
+            name: "docs-site",
+            full_name: "acme-org/docs-site",
+            owner: { login: "acme-org" },
+            default_branch: "production",
+            private: false,
+            description: "Public documentation",
+            html_url: "https://github.com/acme-org/docs-site",
+            language: "MDX",
+            pushed_at: "2026-12-18T10:00:00Z",
+          },
+          { invalid: true },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const adapter = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: fetchMock,
+    });
+
+    const all = await adapter.listAccessibleRepositories();
+    expect(all).toEqual([
+      {
+        id: 101,
+        name: "api-service",
+        fullName: "acme-org/api-service",
+        owner: "acme-org",
+        defaultBranch: "main",
+        private: true,
+        description: "Cloudflare Worker API",
+        htmlUrl: "https://github.com/acme-org/api-service",
+        language: "TypeScript",
+        pushedAt: "2026-12-20T10:00:00Z",
+      },
+      {
+        id: 102,
+        name: "docs-site",
+        fullName: "acme-org/docs-site",
+        owner: "acme-org",
+        defaultBranch: "production",
+        private: false,
+        description: "Public documentation",
+        htmlUrl: "https://github.com/acme-org/docs-site",
+        language: "MDX",
+        pushedAt: "2026-12-18T10:00:00Z",
+      },
+    ]);
+
+    expect(calls[0]?.url).toBe(
+      "https://api.github.com/user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner,collaborator,organization_member",
+    );
+    expect(calls[0]?.init?.method).toBe("GET");
+    expect(calls[0]?.init?.headers).toEqual({
+      Authorization: `Bearer ${FAKE_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Juryrigg",
+    });
+
+    const filtered = await adapter.listAccessibleRepositories({ query: "docs" });
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.fullName).toBe("acme-org/docs-site");
+  });
+
+  it("sanitizes token from API errors and rejects non-array responses", async () => {
+    const authFail = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: `Bad credentials for ${FAKE_TOKEN}` }), {
+          status: 401,
+        }),
+    });
+
+    try {
+      await authFail.listAccessibleRepositories();
+      expect.unreachable("expected error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(GitHubAdapterError);
+      expect((error as GitHubAdapterError).code).toBe("GITHUB_API_ERROR");
+      expect((error as GitHubAdapterError).message).not.toContain(FAKE_TOKEN);
+      expect((error as GitHubAdapterError).message).toContain("[REDACTED]");
+    }
+
+    const nonArray = createGitHubAdapter({
+      token: FAKE_TOKEN,
+      fetchImpl: async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    });
+    await expect(nonArray.listAccessibleRepositories()).rejects.toMatchObject({
+      code: "GITHUB_RESPONSE_INVALID",
+    });
+  });
+});
